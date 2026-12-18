@@ -106,8 +106,7 @@ After the human and AGY finalize the plan or architecture, save the approved dis
       "allowedChanges": ["packages/auth/src/**"],
       "checks": ["pnpm --filter @org/auth test"],
       "gate": ["pnpm", "--filter", "@org/auth", "test"],
-      "dependsOn": [],
-      "timeout": 1800
+      "dependsOn": []
     },
     {
       "id": "acp-codex-review",
