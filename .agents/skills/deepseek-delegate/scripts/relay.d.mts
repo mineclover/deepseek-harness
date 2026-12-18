@@ -1,4 +1,4 @@
-import { DISPATCH_SCHEMA, HANDOFF_SCHEMA, type AcpDispatchResult, type BatchDispatchResult, type DispatchSpecV1, type DispatchTaskSpec, type HandoffEntry, type HandoffPacketV1, type HandoffSource } from './contracts.mjs';
+import { DISPATCH_SCHEMA, HANDOFF_SCHEMA, type AcpDispatchResult, type BatchDispatchResult, type DispatchSpecV1, type DispatchTaskSpec, type HandoffEntry, type HandoffPacketV1, type HandoffSource, type LaneTickInspection } from './contracts.mjs';
 export { DISPATCH_SCHEMA, HANDOFF_SCHEMA };
 export declare function collectBatchEntries(stateRoot: string, id: string): Promise<{
     source: HandoffSource;
@@ -48,3 +48,23 @@ export declare function propagateToAcpHub({ spec, specDir, hubUrl, token, tokenF
     dryRun?: boolean;
     readyTimeoutMs?: number;
 }): Promise<AcpDispatchResult>;
+/**
+ * Inspect a File-as-Queue workspace for a 1-tick lane run (`PAUSE` kill-switch first, 0 tokens if paused).
+ */
+export declare function inspectLaneTick({ root, gitRoot, handoffDir, lane, }: {
+    root: string;
+    gitRoot: string;
+    handoffDir?: string;
+    lane?: string;
+}): Promise<LaneTickInspection>;
+/**
+ * Collect Fail-Closed `worker_handoff/plans/*.proposed.json` files into AGY handoff entries.
+ */
+export declare function collectProposedPlanEntries({ root, handoffDir, planId, }: {
+    root: string;
+    handoffDir?: string;
+    planId?: string;
+}): Promise<{
+    source: HandoffSource;
+    entries: HandoffEntry[];
+}>;

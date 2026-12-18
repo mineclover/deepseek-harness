@@ -142,7 +142,35 @@ node <skill-dir>/scripts/dsd.mjs -P /path/to/repo followup fix-parser --brief /p
 node <skill-dir>/scripts/dsd.mjs -P /path/to/repo cancel fix-parser
 ```
 
-### C. 쿼터 확인 및 프로바이더 전환
+### C. File-as-Queue 1틱 레인 실행 및 `proposed_plan` AGY 승인 브리지
+
+`divination-knowledge-md-meta`처럼 `worker_handoff/` 큐가 구성된 저장소에서는 1틱 실행과 Fail-Closed 승인 브리지를 바로 연결할 수 있습니다 (전체 5트랙 라우팅은 [pipeline-router](../../pipeline-router/SKILL.md) 참고):
+
+```sh
+# 1. PAUSE 확인(0토큰) -> LANE_AUTO_CONTENT.md 1회 수행 후 종료 (먼저 --dry-run으로 검증 가능)
+node <skill-dir>/scripts/dsd.mjs lane-tick \
+  --root /path/to/queue-repo \
+  --lane LANE_AUTO_CONTENT.md --dry-run
+
+node <skill-dir>/scripts/dsd.mjs lane-tick \
+  --root /path/to/queue-repo \
+  --lane LANE_AUTO_CONTENT.md
+
+# 2. 보호 디렉터리 수정으로 Fail-Closed 보류된 plans/*.proposed.json 을 AGY(Astra/Neon) 승인 패킷으로 추출
+node <skill-dir>/scripts/dsd.mjs pack-plans \
+  --root /path/to/queue-repo \
+  --target astra \
+  --output /tmp/agy-plan-approval.md
+```
+
+Push ACP 브로커(`@writing-workspace/acp-file-queue`)로 직접 돌릴 때는 `--agent deepseek` 프리셋을 사용합니다:
+
+```sh
+node <acp-file-queue>/src/cli.ts probe --root /path/to/queue-repo --agent deepseek
+node <acp-file-queue>/src/cli.ts run --role maker --root /path/to/queue-repo --agent deepseek --max-tasks 1
+```
+
+### D. 쿼터 확인 및 프로바이더 전환
 
 ```sh
 # OpenCode Go 실시간 잔여 쿼터(5시간/주간/월간) + 양쪽 키 준비 상태 확인

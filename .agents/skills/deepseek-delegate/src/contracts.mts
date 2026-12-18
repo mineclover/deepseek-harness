@@ -110,6 +110,7 @@ export interface HeadlessReceipt {
   readonly profile: 'headless'
   readonly version: string
   readonly checkout: string
+  readonly workingDir?: string
   readonly dshHome: string
   readonly permissionMode: PermissionMode
   readonly baseCommit: string | null
@@ -267,6 +268,54 @@ export type RelayTarget = 'neon' | 'astra' | 'user'
 export type HandoffSource =
   | { readonly type: 'batch'; readonly batchId: string; readonly batchState: string }
   | { readonly type: 'tasks'; readonly project: string; readonly tasks: readonly string[] }
+  | { readonly type: 'plans'; readonly root: string; readonly handoffDir: string; readonly planIds: readonly string[] }
+
+/** Compact summary of one proposed packet inside a File-as-Queue `*.proposed.json` file. */
+export interface ProposedPlanPacketSummary {
+  readonly contextId: string
+  readonly nodeKind?: string
+  readonly priority?: string
+  readonly workstream?: string
+  readonly dependsOn?: readonly string[]
+  readonly titleKo?: string
+  readonly title?: string
+  readonly goalKo?: string
+  readonly goal?: string
+  readonly exclusiveWritePaths?: readonly string[]
+  readonly deliverables?: readonly string[]
+  readonly verificationCommands?: readonly string[]
+  readonly rejectionGates?: readonly string[]
+  readonly budget?: {
+    readonly tier?: string
+    readonly maxContextTokens?: number
+    readonly maxOutputFiles?: number
+  }
+}
+
+/** Parsed File-as-Queue Fail-Closed `planning_gate` proposal (`worker_handoff/plans/*.proposed.json`). */
+export interface ProposedPlanFile {
+  readonly format?: string
+  readonly planId: string
+  readonly plannerWorkerId?: string
+  readonly emittedAt?: string
+  readonly rationaleKo?: string
+  readonly rationale?: string
+  readonly proposedPackets: readonly ProposedPlanPacketSummary[]
+}
+
+/** Inspection result for a single File-as-Queue lane tick (`dsd.mjs lane-tick`). */
+export interface LaneTickInspection {
+  readonly status: 'paused' | 'ready'
+  readonly root: string
+  readonly gitRoot: string
+  readonly handoffDir: string
+  readonly pauseFile: string
+  readonly pauseReason?: string
+  readonly laneFile: string
+  readonly laneName: string
+  readonly shimPath: string | null
+  readonly brief: string
+}
 
 /** Normalized per-task record embedded inside an AGY handoff packet. */
 export interface HandoffEntry {

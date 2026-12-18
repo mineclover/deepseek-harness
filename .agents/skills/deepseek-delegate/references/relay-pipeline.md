@@ -36,6 +36,12 @@ node <skill-dir>/scripts/dsd.mjs pack --batch <batch-id> --target neon --output 
 
 # Pack selected tasks from a project
 node <skill-dir>/scripts/dsd.mjs -P <project> pack --tasks intake-api,intake-ui --target astra --output handoff-astra.md
+
+# Pack Fail-Closed File-as-Queue planning_gate proposals (worker_handoff/plans/*.proposed.json)
+node <skill-dir>/scripts/dsd.mjs pack-plans --root <queue-root> --target astra --output handoff-plans.md
+
+# Run 1 File-as-Queue lane tick (PAUSE check with 0 tokens -> atomic claim -> verify -> submit -> exit)
+node <skill-dir>/scripts/dsd.mjs lane-tick --root <queue-root> --lane LANE_AUTO_CONTENT.md [--dry-run]
 ```
 
 Targets:

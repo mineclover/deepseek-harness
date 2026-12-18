@@ -24,19 +24,21 @@ DeepSeek V4.1 Flash operates strictly as the **worker** in the four-role collabo
 
 Use `--kind intake` (read-only) for the **decision collection & refinement pipeline**: DeepSeek inspects the target checkout/docs and produces a structured handoff (verified facts with paths, extracted requirements, unknowns/assumptions, and open decisions with options/trade-offs) for Neon, Astra, and the User without making unilateral commitments. Multiple `intake` tasks can also run in parallel via `batch`.
 
-## Human-in-the-loop AGY relay (`pack` & `dispatch`)
+## Human-in-the-loop AGY relay (`pack`, `pack-plans`, `lane-tick`, & `dispatch`)
 
-Because AGY is always operated directly by a human, use `pack` and `dispatch` as the clean bridge between automated ACP/DeepSeek runs and AGY (see [relay-pipeline.md](references/relay-pipeline.md)):
+Because AGY is always operated directly by a human, use `pack`, `pack-plans`, `lane-tick`, and `dispatch` as the clean bridge between automated ACP/DeepSeek runs, File-as-Queue workspaces, and AGY (see [relay-pipeline.md](references/relay-pipeline.md) and the root router [pipeline-router](../pipeline-router/SKILL.md)):
 
 1. **Pack collected context for AGY**: `node <skill-dir>/scripts/dsd.mjs pack --batch ID --target neon|astra|user --output handoff.md` (or `-P PROJECT pack --tasks a,b`). Writes both `handoff.md` (for the human to submit to AGY) and `handoff.json`.
-2. **Human + AGY confirm plan/design** and save a `dsd-dispatch-spec/v1` JSON or Markdown file.
-3. **Propagate approved work**:
+2. **Pack Fail-Closed File-as-Queue proposals for AGY**: `node <skill-dir>/scripts/dsd.mjs pack-plans --root <queue-root> --target astra --output plan-handoff.md`. Extracts `worker_handoff/plans/*.proposed.json` with exact `approve-plan` commands ready once AGY + User approve.
+3. **Run 1 File-as-Queue lane tick**: `node <skill-dir>/scripts/dsd.mjs lane-tick --root <queue-root> [--lane LANE_AUTO_CONTENT.md] [--dry-run]`. Checks `worker_handoff/PAUSE` first with 0 tokens, then runs 1 atomic lane cycle via DeepSeek V4.1 Flash with automatic retry.
+4. **Human + AGY confirm plan/design** and save a `dsd-dispatch-spec/v1` JSON or Markdown file.
+5. **Propagate approved work**:
    - Batch mode (DeepSeek Headless): `node <skill-dir>/scripts/dsd.mjs dispatch spec.md --mode batch [--dry-run | --execute]`
    - ACP Hub mode (`deepseek` / `opencode` / `codex`): `node <skill-dir>/scripts/dsd.mjs dispatch spec.md --mode acp --hub-url http://127.0.0.1:4358 [--dry-run]`
 
 ## First-time host setup (macOS, Linux, Windows)
 
-To configure DeepSeek Harness (`$DSH_HOME` / `~/.dsh`) directly for `amr-link` + `opencode-go` without third-party proxy tools, and optionally mount this skill into Antigravity (`~/.agents/skills` and `~/.gemini/config/skills`):
+To configure DeepSeek Harness (`$DSH_HOME` / `~/.dsh`) directly for `amr-link` + `opencode-go` without third-party proxy tools, and optionally mount `deepseek-delegate` (plus sibling `pipeline-router`) into Antigravity (`~/.agents/skills` and `~/.gemini/config/skills`):
 
 ```sh
 node <skill-dir>/scripts/setup-dsh.mjs --mount-agy

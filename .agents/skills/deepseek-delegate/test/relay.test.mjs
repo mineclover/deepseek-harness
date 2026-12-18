@@ -10,6 +10,8 @@ import test from 'node:test'
 import {
   DISPATCH_SCHEMA,
   HANDOFF_SCHEMA,
+  collectProposedPlanEntries,
+  inspectLaneTick,
   materializeBatchDispatch,
   parseDispatchSpecText,
   propagateToAcpHub,
@@ -206,5 +208,84 @@ test('propagateToAcpHub creates idempotent runs, waits for online, and submits t
     assert.match(calls.at(-1).body.text, /Verify module boundaries\./)
   } finally {
     await new Promise(resolveClose => server.close(resolveClose))
+  }
+})
+
+test('lane-tick short-circuits on PAUSE with 0 tokens and builds a 1-tick brief on --dry-run', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'deepseek-lane-tick-'))
+  try {
+    const repo = join(root, 'repo')
+    const queueRoot = join(repo, 'sub-queue')
+    await mkdir(join(queueRoot, 'worker_handoff', 'lanes'), { recursive: true })
+    await mkdir(join(queueRoot, 'scripts'), { recursive: true })
+    await exec('git', ['init', '-q'], { cwd: repo })
+    await writeFile(join(queueRoot, 'worker_handoff', 'lanes', 'LANE_AUTO_CONTENT.md'), '# Auto Lane\n')
+    await writeFile(join(queueRoot, 'scripts', 'worker-handoff.mjs'), 'export {}\n')
+
+    const dry = await exec(process.execPath, [dsdScript, 'lane-tick', '--root', queueRoot, '--dry-run'])
+    const dryJson = JSON.parse(dry.stdout)
+    assert.equal(dryJson.status, 'dry-run')
+    assert.equal(dryJson.laneName, 'LANE_AUTO_CONTENT.md')
+    assert.equal(dryJson.model, 'amr-link/deepseek-v4.1-flash-1214')
+    assert.match(dryJson.brief, /LANE_AUTO_CONTENT\.md/)
+    assert.match(dryJson.brief, /worker-handoff\.mjs/)
+
+    await writeFile(join(queueRoot, 'worker_handoff', 'PAUSE'), 'Wave acceptance freeze\n')
+    const paused = await exec(process.execPath, [dsdScript, 'lane-tick', '--root', queueRoot])
+    const pausedJson = JSON.parse(paused.stdout)
+    assert.equal(pausedJson.status, 'paused')
+    assert.match(pausedJson.pauseReason, /Wave acceptance freeze/)
+
+    const inspected = await inspectLaneTick({ root: queueRoot, gitRoot: repo })
+    assert.equal(inspected.status, 'paused')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('pack-plans extracts Fail-Closed proposed.json files into an AGY handoff packet with approve-plan commands', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'deepseek-pack-plans-'))
+  try {
+    const plansDir = join(root, 'worker_handoff', 'plans')
+    await mkdir(plansDir, { recursive: true })
+    await mkdir(join(root, 'scripts'), { recursive: true })
+    await writeFile(join(root, 'scripts', 'worker-handoff.mjs'), 'export {}\n')
+    await writeFile(join(root, 'worker_handoff', 'manifest.json'), JSON.stringify({ packets: [] }))
+    await writeFile(join(plansDir, 'PLAN-CANON-01.proposed.json'), JSON.stringify({
+      format: 'atelier-proposed-task-plan/v1',
+      planId: 'PLAN-CANON-01',
+      plannerWorkerId: 'deepseek-planner-01',
+      emittedAt: '2026-12-19T00:00:00.000Z',
+      rationaleKo: '보호 디렉터리 수정으로 호스트 승인이 필요합니다.',
+      proposedPackets: [
+        {
+          contextId: 'CTX-CANON-01',
+          priority: 'P1',
+          workstream: 'WS-1',
+          dependsOn: ['PLAN-CANON-01'],
+          titleKo: '정본 반영',
+          goalKo: '정본 스키마를 업데이트합니다.',
+          exclusiveWritePaths: ['resources/canon.json'],
+          verificationCommands: ['node scripts/worker-handoff.mjs verify CTX-CANON-01'],
+          budget: { tier: 'medium' },
+        },
+      ],
+    }, null, 2))
+
+    const collected = await collectProposedPlanEntries({ root })
+    assert.equal(collected.source.type, 'plans')
+    assert.deepEqual(collected.source.planIds, ['PLAN-CANON-01'])
+    assert.equal(collected.entries[0].state, 'pending_approval')
+
+    const { stdout } = await exec(process.execPath, [dsdScript, 'pack-plans', '--root', root, '--json'])
+    const packet = JSON.parse(stdout)
+    assert.equal(packet.schema, HANDOFF_SCHEMA)
+    assert.equal(packet.target, 'astra')
+    assert.equal(packet.summary.completed, 1)
+    assert.equal(packet.summary.incomplete, 0)
+    assert.match(packet.entries[0].answer, /CTX-CANON-01/)
+    assert.match(packet.entries[0].answer, /approve-plan PLAN-CANON-01/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
   }
 })

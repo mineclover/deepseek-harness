@@ -42,7 +42,9 @@ import {
 import {
   buildHandoffPacket,
   collectBatchEntries,
+  collectProposedPlanEntries,
   collectTaskEntries,
+  inspectLaneTick,
   materializeBatchDispatch,
   parseDispatchSpecText,
   propagateToAcpHub,
@@ -67,6 +69,8 @@ const usage = `Usage: node dsd.mjs [-P PROJECT] COMMAND [NAME] [options]
   cancel NAME
   usage
   pack (--batch ID | --tasks A,B) [--target neon|astra|user] [--title TEXT] [--output FILE] [--json]
+  pack-plans --root DIR [--handoff-dir DIR] [--plan PLAN_ID] [--target astra|neon|user] [--title TEXT] [--output FILE] [--json]
+  lane-tick --root DIR [--lane FILE] [--handoff-dir DIR] [--provider amr-link|opencode-go] [--model MODEL] [--timeout SECONDS] [--max-retries N] [--retry-delay SECONDS] [--dry-run]
   dispatch SPEC_FILE [--mode batch|acp] [--out-dir DIR] [--execute] [--dry-run] [--hub-url URL] [--token-file FILE]
   batch MANIFEST [--dry-run]
   batch-status ID`
@@ -226,6 +230,8 @@ async function isolatedEnvironment(task: string, metadata: TaskMetadata): Promis
 
 interface LaunchValues {
   checkout?: string
+  cwd?: string
+  allowDirty?: boolean
   brief?: string
   timeout?: string | number
 }
@@ -359,6 +365,8 @@ async function launch(
     if (metadata.kind === 'commit') args.push('--commit')
     if (isReadOnlyKind(metadata.kind)) args.push('--read-only')
     if (inspectChanges) args.push('--inspect-changes')
+    if (values.allowDirty) args.push('--allow-dirty')
+    if (values.cwd) args.push('--cwd', await realpath(values.cwd))
     if (followup && resume) args.push('--resume', resume.path)
     if (values.timeout !== undefined) args.push('--timeout', String(values.timeout))
     signal?.throwIfAborted()
@@ -585,7 +593,11 @@ async function main(): Promise<void> {
       'retry-delay': { type: 'string' },
       batch: { type: 'string' },
       tasks: { type: 'string' },
-      target: { type: 'string', default: 'neon' },
+      root: { type: 'string' },
+      lane: { type: 'string' },
+      'handoff-dir': { type: 'string' },
+      plan: { type: 'string' },
+      target: { type: 'string' },
       title: { type: 'string' },
       output: { type: 'string', short: 'o' },
       json: { type: 'boolean', default: false },
@@ -601,13 +613,88 @@ async function main(): Promise<void> {
   const [command, name, ...extra] = positionals
   if (values.help) return console.log(usage)
   if (!command
-    || !['new', 'run', 'status', 'result', 'followup', 'cancel', 'usage', 'pack', 'dispatch', 'batch', 'batch-status'].includes(command)
-    || extra.length || (!name && !['status', 'usage', 'pack'].includes(command))
-    || (name && ['usage', 'pack'].includes(command))
-    || (values['dry-run'] && !['batch', 'dispatch'].includes(command))) {
+    || !['new', 'run', 'status', 'result', 'followup', 'cancel', 'usage', 'pack', 'pack-plans', 'lane-tick', 'dispatch', 'batch', 'batch-status'].includes(command)
+    || extra.length || (!name && !['status', 'usage', 'pack', 'pack-plans', 'lane-tick'].includes(command))
+    || (name && ['usage', 'pack', 'pack-plans', 'lane-tick'].includes(command))
+    || (values['dry-run'] && !['batch', 'dispatch', 'lane-tick'].includes(command))) {
     throw new Error(usage)
   }
   if (command === 'usage') return checkUsage()
+  if (command === 'pack-plans') {
+    const queueRoot = values.root ?? values.project ?? process.cwd()
+    const collected = await collectProposedPlanEntries({
+      root: queueRoot,
+      handoffDir: values['handoff-dir'],
+      planId: values.plan,
+    })
+    const { packet, markdown } = await buildHandoffPacket({
+      ...collected,
+      target: values.target ?? 'astra',
+      title: values.title ?? `AGY Plan Approval Packet (${basename(queueRoot)})`,
+    })
+    if (values.output) {
+      const written = await writeHandoffPacket(values.output, packet, markdown)
+      return console.log(JSON.stringify({ ...written, summary: packet.summary, target: packet.target }, null, 2))
+    }
+    return console.log(values.json ? JSON.stringify(packet, null, 2) : markdown)
+  }
+  if (command === 'lane-tick') {
+    const queueRoot = values.root ?? values.checkout ?? values.project ?? process.cwd()
+    const gitRoot = await repositoryRoot(queueRoot)
+    const inspection = await inspectLaneTick({
+      root: queueRoot,
+      gitRoot,
+      handoffDir: values['handoff-dir'],
+      lane: values.lane,
+    })
+    if (inspection.status === 'paused') {
+      return console.log(JSON.stringify({
+        status: 'paused',
+        root: inspection.root,
+        pauseFile: inspection.pauseFile,
+        pauseReason: inspection.pauseReason,
+      }, null, 2))
+    }
+    const route = resolveProviderSpec(values.provider, values.model)
+    if (values['dry-run']) {
+      return console.log(JSON.stringify({
+        status: 'dry-run',
+        root: inspection.root,
+        gitRoot: inspection.gitRoot,
+        laneFile: inspection.laneFile,
+        laneName: inspection.laneName,
+        shimPath: inspection.shimPath,
+        provider: route.id,
+        model: `${route.id}/${route.model}`,
+        brief: inspection.brief,
+      }, null, 2))
+    }
+    const slug = inspection.laneName.replace(/\.md$/i, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 28) || 'lane'
+    const taskName = `lane-${slug}-${Date.now().toString(36)}`
+    const task = await openTask(gitRoot, taskName)
+    const briefPath = await initialize(task, gitRoot, 'implement', { provider: route.id, model: route.model })
+    await writeFile(briefPath, inspection.brief, { mode: 0o600 })
+    const retryPolicy = parseRetryPolicy(values['max-retries'], values['retry-delay'])
+    const outcome = await cancellable(signal => launchWithRetry(
+      task,
+      { checkout: gitRoot, cwd: inspection.root, allowDirty: true, timeout: values.timeout },
+      false,
+      retryPolicy,
+      { signal },
+    ))
+    console.log(JSON.stringify({
+      status: outcome.receipt?.completed ? 'completed' : 'requires review',
+      taskName,
+      root: inspection.root,
+      laneFile: inspection.laneFile,
+      attempts: outcome.attempts,
+      retries: outcome.retries,
+      runDir: outcome.runDir,
+      sessionId: outcome.receipt?.sessionId ?? null,
+    }, null, 2))
+    if (outcome.exitCode !== 0 || !outcome.receipt?.completed) process.exitCode = 1
+    return
+  }
   if (command === 'pack') {
     const batchArg = values.batch?.trim()
     const tasksArg = values.tasks?.trim()
@@ -624,7 +711,7 @@ async function main(): Promise<void> {
       })
     const { packet, markdown } = await buildHandoffPacket({
       ...collected,
-      target: values.target,
+      target: values.target ?? 'neon',
       title: values.title,
     })
     if (values.output) {

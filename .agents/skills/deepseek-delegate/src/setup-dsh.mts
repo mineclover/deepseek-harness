@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { lstat, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -17,6 +18,7 @@ import {
 } from './platform.mjs'
 
 const skillDir = resolve(fileURLToPath(new URL('..', import.meta.url)))
+const routerSkillDir = resolve(skillDir, '..', 'pipeline-router')
 
 const usage = `Usage: node setup-dsh.mjs [options]
   --provider amr-link|opencode-go   Default model provider (default: amr-link)
@@ -88,23 +90,23 @@ async function writeWithBackup(targetPath: string, content: string, dryRun: bool
   return { path: targetPath, status: existing === null ? 'created' : 'updated' }
 }
 
-async function mountSkill(linkPath: string, dryRun: boolean): Promise<SetupMountStatus> {
+async function mountSkill(sourceDir: string, linkPath: string, dryRun: boolean): Promise<SetupMountStatus> {
   const existing = await lstat(linkPath).catch((error: unknown) => {
     if (isErrnoException(error) && error.code === 'ENOENT') return null
     throw error
   })
   if (dryRun) {
-    return { path: linkPath, target: skillDir, status: existing ? 'would-relink' : 'would-link' }
+    return { path: linkPath, target: sourceDir, status: existing ? 'would-relink' : 'would-link' }
   }
   await mkdir(dirname(linkPath), { recursive: true })
   if (existing) {
     if (!existing.isSymbolicLink()) {
-      return { path: linkPath, target: skillDir, status: 'skipped-non-symlink' }
+      return { path: linkPath, target: sourceDir, status: 'skipped-non-symlink' }
     }
     await rm(linkPath, { force: true })
   }
-  await symlink(skillDir, linkPath, isWindows ? 'junction' : 'dir')
-  return { path: linkPath, target: skillDir, status: existing ? 'relinked' : 'linked' }
+  await symlink(sourceDir, linkPath, isWindows ? 'junction' : 'dir')
+  return { path: linkPath, target: sourceDir, status: existing ? 'relinked' : 'linked' }
 }
 
 export async function runSetup(argv: string[] = process.argv.slice(2)): Promise<DshSetupSummary | { help: true }> {
@@ -146,11 +148,18 @@ export async function runSetup(argv: string[] = process.argv.slice(2)): Promise<
   const mounts: SetupMountStatus[] = []
   if (values['mount-agy']) {
     const home = homedir()
-    for (const target of [
-      join(home, '.agents', 'skills', 'deepseek-delegate'),
-      join(home, '.gemini', 'config', 'skills', 'deepseek-delegate'),
-    ]) {
-      mounts.push(await mountSkill(target, values['dry-run']))
+    const mountPairs: [string, string][] = [
+      [skillDir, join(home, '.agents', 'skills', 'deepseek-delegate')],
+      [skillDir, join(home, '.gemini', 'config', 'skills', 'deepseek-delegate')],
+    ]
+    if (existsSync(join(routerSkillDir, 'SKILL.md'))) {
+      mountPairs.push(
+        [routerSkillDir, join(home, '.agents', 'skills', 'pipeline-router')],
+        [routerSkillDir, join(home, '.gemini', 'config', 'skills', 'pipeline-router')],
+      )
+    }
+    for (const [sourceDir, target] of mountPairs) {
+      mounts.push(await mountSkill(sourceDir, target, values['dry-run']))
     }
   }
 

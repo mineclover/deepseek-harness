@@ -12,6 +12,8 @@ Run commands with `node <skill-dir>/scripts/dsd.mjs`. `-P PROJECT` selects the G
 | `cancel NAME` | Signal the runner for the current attempt |
 | `usage` | Check live OpenCode Go quota (`rolling`/`weekly`/`monthly`) and credential readiness |
 | `pack (--batch ID \| --tasks A,B) [--target neon\|astra\|user] [-o FILE]` | Compile completed intake/review answers into an AGY handoff packet (`md` + `json`) |
+| `pack-plans --root DIR [--handoff-dir DIR] [--plan ID] [--target astra\|neon\|user] [-o FILE]` | Compile Fail-Closed `worker_handoff/plans/*.proposed.json` files into an AGY approval packet with `approve-plan` commands |
+| `lane-tick --root DIR [--lane FILE] [--handoff-dir DIR] [--provider ...] [--max-retries N] [--dry-run]` | Check `PAUSE` first (0 tokens) and execute 1 File-as-Queue lane tick inside `<root>` |
 | `dispatch SPEC_FILE [--mode batch\|acp] [--execute] [--dry-run]` | Stage or propagate a human/AGY-approved `dsd-dispatch-spec/v1` to `batch` or ACP Hub |
 | `batch MANIFEST [--dry-run]` | Validate and dispatch up to 128 DeepSeek tasks at eight concurrent slots |
 | `batch-status ID` | Print the latest persisted batch state |
@@ -62,7 +64,7 @@ Useful flags:
 - `--provider opencode-go`: make `opencode-go` the default route instead of `amr-link`
 - `--model <id>`: set the default model ID (custom IDs are added to `amr-link` automatically)
 - `--base-url <url>`: override the AMR Link gateway root
-- `--mount-agy`: create skill links in `~/.agents/skills/deepseek-delegate` and `~/.gemini/config/skills/deepseek-delegate` (uses directory junctions on Windows so Administrator elevation is not required)
+- `--mount-agy`: create skill links for `deepseek-delegate` (and sibling `pipeline-router` when present) in `~/.agents/skills/` and `~/.gemini/config/skills/` (uses directory junctions on Windows so Administrator elevation is not required)
 
 ### Windows setup
 

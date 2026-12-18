@@ -1,6 +1,6 @@
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { access, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { batchId, batchStatus, validateBatch } from './batch.mjs'
 import {
@@ -26,6 +26,9 @@ import {
   type HandoffPacketV1,
   type HandoffSource,
   type HeadlessReceipt,
+  type LaneTickInspection,
+  type ProposedPlanFile,
+  type ProposedPlanPacketSummary,
   type RelayTarget,
   type TaskMetadata,
 } from './contracts.mjs'
@@ -208,7 +211,13 @@ export function renderHandoffMarkdown(packet: HandoffPacketV1): string {
     `- **Schema:** \`${packet.schema}\``,
     `- **Target:** ${guide.label}`,
     `- **Generated:** ${packet.createdAt}`,
-    `- **Source:** ${packet.source.type === 'batch' ? `batch \`${packet.source.batchId}\` (${packet.source.batchState})` : `project \`${packet.source.project}\``}`,
+    `- **Source:** ${
+      packet.source.type === 'batch'
+        ? `batch \`${packet.source.batchId}\` (${packet.source.batchState})`
+        : packet.source.type === 'plans'
+          ? `plans in \`${packet.source.root}\` (${packet.source.planIds.join(', ')})`
+          : `project \`${packet.source.project}\``
+    }`,
     `- **Completeness:** ${packet.summary.completed}/${packet.summary.total} completed`,
     '',
   ]
@@ -263,7 +272,10 @@ export async function buildHandoffPacket({
     throw new Error(`Choose --target from: ${Object.keys(TARGET_GUIDANCE).join(', ')}`)
   }
   if (!entries.length) throw new Error('No tasks found to pack')
-  const completed = entries.filter(entry => entry.state === 'completed' || entry.state === 'passed').length
+  const completed = entries.filter(
+    entry => entry.state === 'completed' || entry.state === 'passed'
+      || entry.state === 'pending_approval' || entry.state === 'already_materialized',
+  ).length
   const packet: HandoffPacketV1 = {
     schema: HANDOFF_SCHEMA,
     createdAt: new Date().toISOString(),
@@ -699,5 +711,256 @@ export async function propagateToAcpHub({
     specId: spec.id,
     hubUrl: baseUrl,
     dispatched,
+  }
+}
+
+async function pathExists(targetPath: string): Promise<boolean> {
+  try {
+    await access(targetPath)
+    return true
+  } catch (error) {
+    // Missing path is expected when probing optional lane/shim/PAUSE files.
+    void error
+    return false
+  }
+}
+
+/**
+ * Inspect a File-as-Queue workspace for a 1-tick lane run (`PAUSE` kill-switch first, 0 tokens if paused).
+ */
+export async function inspectLaneTick({
+  root,
+  gitRoot,
+  handoffDir = 'worker_handoff',
+  lane = 'LANE_AUTO_CONTENT.md',
+}: {
+  root: string
+  gitRoot: string
+  handoffDir?: string
+  lane?: string
+}): Promise<LaneTickInspection> {
+  const resolvedRoot = await realpath(root)
+  const resolvedGitRoot = await realpath(gitRoot)
+  const laneName = lane.endsWith('.md') ? lane : `${lane}.md`
+  const queueDir = join(resolvedRoot, handoffDir)
+  const pauseFile = join(queueDir, 'PAUSE')
+  const laneFile = join(queueDir, 'lanes', laneName)
+  const candidateShim = join(resolvedRoot, 'scripts', 'worker-handoff.mjs')
+  const shimPath = await pathExists(candidateShim) ? candidateShim : null
+
+  if (await pathExists(pauseFile)) {
+    const pauseReason = sanitizeBlock(await readTextOptional(pauseFile), 1000) || 'PAUSE file present'
+    return {
+      status: 'paused',
+      root: resolvedRoot,
+      gitRoot: resolvedGitRoot,
+      handoffDir,
+      pauseFile,
+      pauseReason,
+      laneFile,
+      laneName,
+      shimPath,
+      brief: '',
+    }
+  }
+
+  if (!await pathExists(laneFile)) {
+    const lanesDir = join(queueDir, 'lanes')
+    const available = await readdir(lanesDir).catch((error: unknown) => {
+      if (isErrnoException(error) && error.code === 'ENOENT') return [] as string[]
+      throw error
+    })
+    const hint = available.length ? ` Available lanes: ${available.sort().join(', ')}` : ''
+    throw new Error(`Lane file not found: ${laneFile}.${hint}`)
+  }
+
+  const relativeLane = `${handoffDir}/lanes/${laneName}`
+  const briefLines = [
+    `# File-as-Queue Lane Tick (\`${laneName}\`)`,
+    '',
+    `Read \`${relativeLane}\` in \`${resolvedRoot}\` first, then execute its instructions (\`PAUSE\` check -> atomic claim of 1 item -> resolve -> verify -> submit) strictly **once** and stop.`,
+    '',
+    '## Execution rules',
+    `- Workspace root: \`${resolvedRoot}\``,
+    `- Lane protocol: \`${relativeLane}\``,
+    ...(shimPath ? ['- Queue CLI shim: `node scripts/worker-handoff.mjs`'] : []),
+    '- Perform at most **1** claimed unit (maker, planner, or reviewer per lane rules) and terminate immediately after submitting or checkpointing.',
+    '- If `PAUSE` exists or no actionable item is available, stop cleanly without editing files.',
+    '- Do not run `git commit` or `git push`, and never auto-approve Fail-Closed canonical `proposed_plan` files.',
+    '',
+    '## Result to report',
+    '- Claimed context or plan ID (or idle/paused status)',
+    '- Verification command outcomes',
+    '- Emitted receipt, audit, checkpoint, or `proposed.json` path',
+    '',
+  ]
+
+  return {
+    status: 'ready',
+    root: resolvedRoot,
+    gitRoot: resolvedGitRoot,
+    handoffDir,
+    pauseFile,
+    laneFile,
+    laneName,
+    shimPath,
+    brief: briefLines.join('\n'),
+  }
+}
+
+function renderProposedPlanMarkdown(
+  plan: ProposedPlanFile,
+  {
+    root,
+    planPath,
+    hasShim,
+    materializedIds,
+  }: {
+    root: string
+    planPath: string
+    hasShim: boolean
+    materializedIds: ReadonlySet<string>
+  },
+): string {
+  const packets: readonly ProposedPlanPacketSummary[] = Array.isArray(plan.proposedPackets) ? plan.proposedPackets : []
+  const rationale = sanitizeBlock(plan.rationaleKo ?? plan.rationale ?? '', 4000)
+  const lines = [
+    `- **Plan ID:** \`${plan.planId}\``,
+    `- **Planner Worker:** \`${plan.plannerWorkerId ?? 'unknown'}\``,
+    `- **Emitted At:** ${plan.emittedAt ?? '—'}`,
+    `- **Proposed File:** \`${planPath}\``,
+    `- **Proposed Packets:** ${packets.length} (${materializedIds.size} already in manifest)`,
+    '',
+    '### Rationale',
+    '',
+    rationale || '_(No rationale recorded.)_',
+    '',
+    '### Proposed Packets',
+    '',
+    '| Context ID | Priority | Workstream | Depends On | Write Paths | Tier |',
+    '| --- | --- | --- | --- | --- | --- |',
+  ]
+  for (const packet of packets) {
+    const deps = packet.dependsOn?.length ? packet.dependsOn.join(', ') : '—'
+    const writeCount = packet.exclusiveWritePaths?.length ?? 0
+    const tier = packet.budget?.tier ?? '—'
+    lines.push(
+      `| \`${packet.contextId}\` | ${packet.priority ?? '—'} | ${packet.workstream ?? '—'} | ${deps} | ${writeCount} | ${tier} |`,
+    )
+  }
+  lines.push('')
+  for (const packet of packets) {
+    const title = packet.titleKo ?? packet.title ?? packet.contextId
+    const goal = packet.goalKo ?? packet.goal ?? ''
+    lines.push(`#### \`${packet.contextId}\` — ${title}`, '')
+    if (goal) lines.push(goal, '')
+    if (packet.exclusiveWritePaths?.length) {
+      lines.push('- **Exclusive Write Paths:**', ...packet.exclusiveWritePaths.map(item => `  - \`${item}\``))
+    }
+    if (packet.deliverables?.length) {
+      lines.push('- **Deliverables:**', ...packet.deliverables.map(item => `  - ${item}`))
+    }
+    if (packet.verificationCommands?.length) {
+      lines.push('- **Verification Commands:**', ...packet.verificationCommands.map(item => `  - \`${item}\``))
+    }
+    if (packet.rejectionGates?.length) {
+      lines.push('- **Rejection Gates:**', ...packet.rejectionGates.map(item => `  - ${item}`))
+    }
+    lines.push('')
+  }
+  lines.push(
+    '### Human / Host Approval Commands (Run ONLY After AGY + User Approval)',
+    '',
+    '```sh',
+    ...(hasShim
+      ? [`node ${join(root, 'scripts', 'worker-handoff.mjs')} approve-plan ${plan.planId} --approved-by user-agy`]
+      : []),
+    `acp-queue approve-plan ${plan.planId} --root ${root} --approved-by user-agy`,
+    '```',
+  )
+  return lines.join('\n')
+}
+
+/**
+ * Collect Fail-Closed `worker_handoff/plans/*.proposed.json` files into AGY handoff entries.
+ */
+export async function collectProposedPlanEntries({
+  root,
+  handoffDir = 'worker_handoff',
+  planId,
+}: {
+  root: string
+  handoffDir?: string
+  planId?: string
+}): Promise<{ source: HandoffSource; entries: HandoffEntry[] }> {
+  const resolvedRoot = await realpath(root)
+  const plansDir = join(resolvedRoot, handoffDir, 'plans')
+  const files = (await readdir(plansDir).catch((error: unknown) => {
+    if (isErrnoException(error) && error.code === 'ENOENT') return [] as string[]
+    throw error
+  })).filter(file => file.endsWith('.proposed.json')).sort()
+
+  const filtered = planId
+    ? files.filter(file => file === `${planId}.proposed.json` || basename(file, '.proposed.json') === planId)
+    : files
+
+  if (!filtered.length) {
+    throw new Error(
+      planId
+        ? `Proposed plan "${planId}" not found under ${plansDir}`
+        : `No *.proposed.json files found under ${plansDir}`,
+    )
+  }
+
+  const manifest = await readJsonOptional<{ packets?: readonly { contextId?: string }[] }>(
+    join(resolvedRoot, handoffDir, 'manifest.json'),
+  )
+  const manifestIds = new Set(
+    (manifest?.packets ?? [])
+      .map(packet => packet.contextId)
+      .filter((id): id is string => typeof id === 'string' && id.length > 0),
+  )
+  const hasShim = await pathExists(join(resolvedRoot, 'scripts', 'worker-handoff.mjs'))
+
+  const entries: HandoffEntry[] = []
+  const planIds: string[] = []
+  for (const file of filtered) {
+    const planPath = join(plansDir, file)
+    const raw = await readJsonOptional<ProposedPlanFile>(planPath)
+    if (!raw || typeof raw.planId !== 'string' || !Array.isArray(raw.proposedPackets)) {
+      throw new Error(`Invalid proposed plan file: ${planPath}`)
+    }
+    const packetIds = raw.proposedPackets
+      .map((packet: ProposedPlanPacketSummary) => packet.contextId)
+      .filter((id): id is string => typeof id === 'string' && id.length > 0)
+    const materializedIds = new Set(packetIds.filter(id => manifestIds.has(id)))
+    const alreadyMaterialized = packetIds.length > 0 && materializedIds.size === packetIds.length
+    planIds.push(raw.planId)
+    entries.push({
+      id: raw.planId,
+      kind: 'planning_gate',
+      provider: 'acp-file-queue',
+      model: raw.plannerWorkerId ?? 'planner',
+      state: alreadyMaterialized ? 'already_materialized' : 'pending_approval',
+      checkout: resolvedRoot,
+      baseCommit: null,
+      sessionId: null,
+      exitCode: 0,
+      finalReason: alreadyMaterialized ? 'already_materialized' : 'awaiting_host_approval',
+      tools: {},
+      receiptPath: planPath,
+      answerPath: null,
+      answer: renderProposedPlanMarkdown(raw, {
+        root: resolvedRoot,
+        planPath,
+        hasShim,
+        materializedIds,
+      }),
+    })
+  }
+
+  return {
+    source: { type: 'plans', root: resolvedRoot, handoffDir, planIds },
+    entries,
   }
 }

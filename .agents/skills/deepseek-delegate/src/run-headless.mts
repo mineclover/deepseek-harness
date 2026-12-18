@@ -171,16 +171,21 @@ async function main(): Promise<void> {
     options: {
       resume: { type: 'string' },
       timeout: { type: 'string' },
+      cwd: { type: 'string' },
+      'allow-dirty': { type: 'boolean', default: false },
       commit: { type: 'boolean', default: false },
       'read-only': { type: 'boolean', default: false },
       'inspect-changes': { type: 'boolean', default: false },
     },
   })
   if (positionals.length !== 3) {
-    throw new Error('Usage: node run-headless.mjs <checkout> <task-file> <new-run-dir> [--resume <receipt.json> | --commit] [--read-only [--inspect-changes]] [--timeout <seconds>]')
+    throw new Error('Usage: node run-headless.mjs <checkout> <task-file> <new-run-dir> [--resume <receipt.json> | --commit] [--read-only [--inspect-changes]] [--allow-dirty] [--cwd <dir>] [--timeout <seconds>]')
   }
-  if (values.commit && (values.resume || values['read-only'])) {
+  if (values.commit && (values.resume || values['read-only'] || values['allow-dirty'])) {
     throw new Error('--commit needs a fresh writable session')
+  }
+  if (values['allow-dirty'] && values['read-only']) {
+    throw new Error('--allow-dirty cannot be combined with --read-only')
   }
   if (values['inspect-changes'] && (!values['read-only'] || values.resume)) {
     throw new Error('--inspect-changes needs a fresh read-only session')
@@ -195,6 +200,10 @@ async function main(): Promise<void> {
   const checkout = await realpath(checkoutArg)
   if (!pathsEqual(checkout, await realpath(git(checkout, 'rev-parse', '--show-toplevel').trim()))) {
     throw new Error('Pass the root of the target Git checkout')
+  }
+  const workingDir = values.cwd ? await realpath(values.cwd) : checkout
+  if (!pathsEqual(workingDir, checkout) && !isPathWithin(checkout, workingDir)) {
+    throw new Error('--cwd must point inside the target Git checkout')
   }
   const taskSource = await realpath(taskArg)
   const runPath = resolve(runArg)
@@ -245,7 +254,7 @@ async function main(): Promise<void> {
         || typeof previous.sessionId !== 'string' || !previous.sessionId.trim()) {
         throw new Error('The receipt must identify a Headless session from this checkout, base commit, DSH home, and version')
       }
-    } else if (statusBefore && !values.commit && !values['inspect-changes']) {
+    } else if (statusBefore && !values.commit && !values['inspect-changes'] && !values['allow-dirty']) {
       throw new Error('Start a new task from a clean checkout or pass the previous receipt to resume')
     }
 
@@ -262,7 +271,7 @@ async function main(): Promise<void> {
     if (previous?.sessionId) args.push('--session-id', previous.sessionId)
     args.push('-')
     const execution = await runWorker({
-      checkout, task: join(runDir, 'task.md'), events, diagnostics, args,
+      checkout: workingDir, task: join(runDir, 'task.md'), events, diagnostics, args,
       ...(timeoutSeconds === undefined ? {} : { timeoutMs: timeoutSeconds * 1000 }),
     })
     const { answer, ...summary } = await summarizeEvents(events)
@@ -283,6 +292,7 @@ async function main(): Promise<void> {
       profile: 'headless',
       version,
       checkout,
+      ...(pathsEqual(workingDir, checkout) ? {} : { workingDir }),
       dshHome,
       permissionMode,
       baseCommit,
