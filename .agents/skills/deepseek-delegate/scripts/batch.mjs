@@ -1,10 +1,11 @@
 import { lstat, mkdir, open, readFile, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { isErrnoException, isWindows, pathsEqual, resolveProviderSpec } from './platform.mjs';
+import { MAX_ALLOWED_RETRIES, MAX_RETRY_DELAY_SECONDS } from './retry.mjs';
 export const batchCapacity = 128;
 export const batchConcurrency = 8;
 const identifier = /^[a-z0-9][a-z0-9-]{0,31}$/;
-const fields = new Set(['id', 'project', 'checkout', 'brief', 'kind', 'provider', 'model', 'dependsOn', 'timeout', 'gate', 'recovery']);
+const fields = new Set(['id', 'project', 'checkout', 'brief', 'kind', 'provider', 'model', 'dependsOn', 'timeout', 'maxRetries', 'retryDelay', 'gate', 'recovery']);
 const recoveryBriefs = ['diagnose', 'repair', 'reevaluate'];
 const recoveryLimit = 3;
 const batchTaskKinds = ['review', 'diagnose', 'intake', 'implement'];
@@ -69,6 +70,16 @@ export function validateBatch(manifest) {
             && (typeof timeout !== 'number' || !Number.isSafeInteger(timeout) || timeout < 1 || timeout > 86400)) {
             throw new Error('Invalid timeout for ' + name);
         }
+        const maxRetries = input.maxRetries;
+        if (maxRetries !== undefined
+            && (typeof maxRetries !== 'number' || !Number.isSafeInteger(maxRetries) || maxRetries < 0 || maxRetries > MAX_ALLOWED_RETRIES)) {
+            throw new Error('Invalid maxRetries for ' + name);
+        }
+        const retryDelay = input.retryDelay;
+        if (retryDelay !== undefined
+            && (typeof retryDelay !== 'number' || !Number.isSafeInteger(retryDelay) || retryDelay < 0 || retryDelay > MAX_RETRY_DELAY_SECONDS)) {
+            throw new Error('Invalid retryDelay for ' + name);
+        }
         const gateRaw = input.gate;
         let gate;
         if (gateRaw !== undefined) {
@@ -106,6 +117,8 @@ export function validateBatch(manifest) {
             kind,
             dependsOn: [...new Set(dependsOnRaw)],
             ...(timeout !== undefined ? { timeout } : {}),
+            ...(maxRetries !== undefined ? { maxRetries } : {}),
+            ...(retryDelay !== undefined ? { retryDelay } : {}),
             ...(gate ? { gate } : {}),
             ...(providerRaw !== undefined && resolvedRoute ? { provider: resolvedRoute.id } : {}),
             ...(modelRaw !== undefined && resolvedRoute ? { model: resolvedRoute.model } : {}),

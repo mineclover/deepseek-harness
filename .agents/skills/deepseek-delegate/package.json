@@ -21,6 +21,10 @@
       "types": "./scripts/relay.d.mts",
       "import": "./scripts/relay.mjs"
     },
+    "./retry": {
+      "types": "./scripts/retry.d.mts",
+      "import": "./scripts/retry.mjs"
+    },
     "./headless-reports": {
       "types": "./scripts/headless-reports.d.mts",
       "import": "./scripts/headless-reports.mjs"

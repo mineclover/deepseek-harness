@@ -5,10 +5,10 @@ Run commands with `node <skill-dir>/scripts/dsd.mjs`. `-P PROJECT` selects the G
 | Command | Behavior |
 | --- | --- |
 | `new NAME [--kind implement\|review\|diagnose\|intake\|commit] [--provider amr-link\|opencode-go] [--model MODEL]` | Write a brief (`brief-intake.md` for `intake`) and create task-local DSH configuration |
-| `run NAME -C CHECKOUT [--timeout SECONDS]` | Launch one Headless attempt |
+| `run NAME -C CHECKOUT [--timeout SECONDS] [--max-retries N] [--retry-delay SECONDS]` | Launch a Headless attempt with automatic retry on execution failure or premature session exit (default `--max-retries 2`, `--retry-delay 3`) |
 | `status [NAME]` | Read the current state of one task or list the project's tasks |
 | `result NAME` | Print the receipt summary and bounded worker answer |
-| `followup NAME --brief FILE [--timeout SECONDS]` | Continue a recorded implementation or read-only session |
+| `followup NAME --brief FILE [--timeout SECONDS] [--max-retries N] [--retry-delay SECONDS]` | Continue a recorded implementation or read-only session with automatic retry |
 | `cancel NAME` | Signal the runner for the current attempt |
 | `usage` | Check live OpenCode Go quota (`rolling`/`weekly`/`monthly`) and credential readiness |
 | `pack (--batch ID \| --tasks A,B) [--target neon\|astra\|user] [-o FILE]` | Compile completed intake/review answers into an AGY handoff packet (`md` + `json`) |
@@ -88,7 +88,13 @@ On Windows, `run-headless.mjs` automatically resolves npm/pnpm `dsh.cmd` shims t
 
 ## Failures and retries
 
-When a run fails, review the receipt, stderr, and Git status before retrying. A recorded session can be resumed after its runner exits. If a process was killed outright and left `run.lock`, check `active.json` and confirm the runner and worker are gone before removing the stale lock. A commit attempt gets its own brief and session. Inspect the resulting HEAD before retrying a failed commit attempt.
+`run`, `followup`, and `batch` stages automatically retry on execution failure or premature session termination before `final.reason.kind === "completed"` (default: `maxRetries: 2`, exponential backoff starting at `retryDelay: 3` seconds; override with `--max-retries 0..5` / `--retry-delay 0..300`, or per-task `maxRetries` / `retryDelay` in a batch manifest):
+
+- **Session already started (`sessionId` recorded)**: automatically resumes the same session (`--resume <receipt.json>`) with a generated continuation brief so partial progress and edits are preserved.
+- **Crash before session creation** (or read-only recovery with `--inspect-changes`): retries fresh without `--resume`.
+- **Fail-fast (no auto-retry)**: permanent credential/model/quota errors (`AUTH`, `MISSING_CREDENTIAL`, `INVALID_CREDENTIAL`, `QUOTA`, `UNKNOWN_MODEL`, `UNSUPPORTED_OPTION`), user cancellations (`SIGINT`/`SIGTERM`), explicit `--timeout`, read-only checkout mutations (`checkout_changed`), and `commit` tasks.
+
+Every attempt keeps its own `attempt-NNNNNN/` directory. When all retries are exhausted or a non-retryable failure occurs, review the receipt, stderr, and Git status before manual recovery. If a process was killed outright and left `run.lock`, check `active.json` and confirm the runner and worker are gone before removing the stale lock. A commit attempt gets its own brief and session; inspect the resulting HEAD before retrying a failed commit attempt.
 
 ## Parallel batches
 

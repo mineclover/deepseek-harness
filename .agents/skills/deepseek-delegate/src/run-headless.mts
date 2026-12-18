@@ -122,7 +122,7 @@ interface ParsedEventFrame {
   type?: unknown
   sessionId?: unknown
   tool?: unknown
-  reason?: { kind?: unknown } | null
+  reason?: { kind?: unknown; error?: { code?: unknown } | null } | null
   text?: unknown
 }
 
@@ -130,6 +130,7 @@ async function summarizeEvents(file: string): Promise<EventSummary> {
   let sessionId: string | undefined
   let finalSessionId: string | undefined
   let finalReason: string | null | undefined
+  let finalErrorCode: string | null | undefined
   let answer = ''
   let malformedLines = 0
   let finalCount = 0
@@ -157,10 +158,11 @@ async function summarizeEvents(file: string): Promise<EventSummary> {
       finalCount++
       if (typeof event.sessionId === 'string') finalSessionId = event.sessionId
       finalReason = typeof event.reason?.kind === 'string' ? event.reason.kind : null
+      finalErrorCode = typeof event.reason?.error?.code === 'string' ? event.reason.error.code : null
       answer = typeof event.text === 'string' ? event.text.slice(0, 4000).replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '') : ''
     }
   }
-  return { sessionId, finalSessionId, finalReason, finalCount, malformedLines, tools, answer }
+  return { sessionId, finalSessionId, finalReason, finalErrorCode, finalCount, malformedLines, tools, answer }
 }
 
 async function main(): Promise<void> {

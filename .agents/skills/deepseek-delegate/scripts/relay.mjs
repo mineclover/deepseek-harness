@@ -283,6 +283,8 @@ export function validateDispatchSpec(spec) {
             const modelArg = typeof input.model === 'string' ? input.model : undefined;
             const route = resolveProviderSpec(providerArg, modelArg);
             const timeout = typeof input.timeout === 'number' ? input.timeout : undefined;
+            const maxRetries = typeof input.maxRetries === 'number' ? input.maxRetries : undefined;
+            const retryDelay = typeof input.retryDelay === 'number' ? input.retryDelay : undefined;
             const gate = Array.isArray(input.gate) && input.gate.every((arg) => typeof arg === 'string')
                 ? input.gate
                 : undefined;
@@ -302,6 +304,8 @@ export function validateDispatchSpec(spec) {
                 checks,
                 ...(resultToReport ? { resultToReport } : {}),
                 ...(timeout !== undefined ? { timeout } : {}),
+                ...(maxRetries !== undefined ? { maxRetries } : {}),
+                ...(retryDelay !== undefined ? { retryDelay } : {}),
                 ...(gate ? { gate } : {}),
                 ...(recovery ? { recovery } : {}),
             };
@@ -402,6 +406,8 @@ export async function materializeBatchDispatch({ spec, specDir, outDir, dryRun =
             model: task.model,
             dependsOn: [...task.dependsOn],
             ...(task.timeout !== undefined ? { timeout: task.timeout } : {}),
+            ...(task.maxRetries !== undefined ? { maxRetries: task.maxRetries } : {}),
+            ...(task.retryDelay !== undefined ? { retryDelay: task.retryDelay } : {}),
             ...(task.gate !== undefined ? { gate: [...task.gate] } : {}),
             ...(task.recovery !== undefined ? { recovery: task.recovery } : {}),
         };

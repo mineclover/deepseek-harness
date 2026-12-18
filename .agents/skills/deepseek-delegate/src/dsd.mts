@@ -2,6 +2,7 @@ import { spawn, execFile, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFile, mkdir, open, readFile, readdir, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { parseArgs, promisify } from 'node:util'
 import { batchCapacity, batchConcurrency, batchStatus, readBatch, runBatch } from './batch.mjs'
@@ -17,6 +18,7 @@ import type {
   OpenCodeUsagePayload,
   ProviderUsageReport,
   ReadOnlyTaskKind,
+  RetryPolicy,
   TaskKind,
   TaskMetadata,
   TaskStatusReport,
@@ -46,16 +48,22 @@ import {
   propagateToAcpHub,
   writeHandoffPacket,
 } from './relay.mjs'
+import {
+  buildRetryContinuationBrief,
+  classifyRetryDecision,
+  parseRetryPolicy,
+  retryBackoffMs,
+} from './retry.mjs'
 
 const runner = fileURLToPath(new URL('./run-headless.mjs', import.meta.url))
 const kinds: readonly TaskKind[] = ['implement', 'review', 'diagnose', 'intake', 'commit']
 const readOnlyKinds: readonly ReadOnlyTaskKind[] = ['review', 'diagnose', 'intake']
 const usage = `Usage: node dsd.mjs [-P PROJECT] COMMAND [NAME] [options]
   new NAME [--kind implement|review|diagnose|intake|commit] [--provider amr-link|opencode-go] [--model MODEL]
-  run NAME -C CHECKOUT [--timeout SECONDS]
+  run NAME -C CHECKOUT [--timeout SECONDS] [--max-retries N] [--retry-delay SECONDS]
   status [NAME]
   result NAME
-  followup NAME --brief FILE [--timeout SECONDS]
+  followup NAME --brief FILE [--timeout SECONDS] [--max-retries N] [--retry-delay SECONDS]
   cancel NAME
   usage
   pack (--batch ID | --tasks A,B) [--target neon|astra|user] [--title TEXT] [--output FILE] [--json]
@@ -233,6 +241,76 @@ interface LaunchResult extends AttemptOutcome {
   receipt: HeadlessReceipt | undefined
 }
 
+interface RetryableLaunchResult extends LaunchResult {
+  attempts: number
+  retries: number
+  lastRetryReason?: string
+}
+
+async function launchWithRetry(
+  task: string,
+  values: LaunchValues,
+  followup: boolean,
+  policy: RetryPolicy,
+  options: LaunchOptions = {},
+): Promise<RetryableLaunchResult> {
+  const metadata = await readJson<TaskMetadata>(join(task, 'task.json'))
+  if (!metadata) throw new Error('Task does not exist. Run new first.')
+  let currentValues = values
+  let currentFollowup = followup
+  let retries = 0
+  let lastRetryReason: string | undefined
+  for (;;) {
+    const outcome = await launch(task, currentValues, currentFollowup, options)
+    const stderrText = await readFile(join(outcome.runDir, 'stderr.log'), 'utf8').catch((error: unknown) => {
+      if (isErrnoException(error) && error.code === 'ENOENT') return ''
+      throw error
+    })
+    const decision = classifyRetryDecision({
+      kind: metadata.kind,
+      outcome,
+      receipt: outcome.receipt,
+      stderrText,
+      inspectChanges: options.inspectChanges,
+      aborted: options.signal?.aborted ?? false,
+    })
+    if (!decision.shouldRetry || retries >= policy.maxRetries) {
+      return { ...outcome, attempts: retries + 1, retries, ...(lastRetryReason ? { lastRetryReason } : {}) }
+    }
+    retries++
+    lastRetryReason = decision.reason
+    const waitMs = retryBackoffMs(policy.retryDelaySeconds, retries)
+    if (!options.onRun) {
+      console.error(
+        `Retrying task ${basename(task)} (retry ${retries}/${policy.maxRetries}, mode=${decision.mode}, reason=${decision.reason}`
+        + `${waitMs > 0 ? `, wait=${Math.round(waitMs / 1000)}s` : ''})`,
+      )
+    }
+    if (waitMs > 0) {
+      await delay(waitMs, undefined, { signal: options.signal })
+    }
+    if (decision.mode === 'resume') {
+      const retryBriefPath = join(task, `retry-${String(retries).padStart(2, '0')}-${Date.now()}.md`)
+      await writeFile(
+        retryBriefPath,
+        buildRetryContinuationBrief({
+          retryNumber: retries,
+          maxRetries: policy.maxRetries,
+          decisionReason: decision.reason,
+          outcome,
+          receipt: outcome.receipt,
+        }),
+        { mode: 0o600 },
+      )
+      currentValues = { ...values, brief: retryBriefPath }
+      currentFollowup = true
+    } else {
+      currentValues = values
+      currentFollowup = followup
+    }
+  }
+}
+
 async function launch(
   task: string,
   values: LaunchValues,
@@ -380,12 +458,14 @@ async function executeBatchStage(
   let reporter: HeadlessReporter | undefined
   let runDir: string | undefined
   let result: BatchStageOutcome | undefined
+  const retryPolicy = parseRetryPolicy(spec.maxRetries, spec.retryDelay)
   try {
-    const outcome = await launch(task, { checkout: spec.checkout, brief, timeout: spec.timeout }, followup, {
+    const outcome = await launchWithRetry(task, { checkout: spec.checkout, brief, timeout: spec.timeout }, followup, retryPolicy, {
       signal,
       inspectChanges,
       onRun(directoryPath, attempt, metadata) {
         runDir = directoryPath
+        if (reporter) void reporter.close()
         reporter = reportHeadless(directoryPath, {
           batchId: batch.id,
           task: taskLabel,
@@ -397,7 +477,14 @@ async function executeBatchStage(
       },
     })
     const receipt = outcome.receipt
-    result = { state: 'failed', task: taskLabel, runDir: outcome.runDir, sessionId: receipt?.sessionId ?? null }
+    result = {
+      state: 'failed',
+      task: taskLabel,
+      runDir: outcome.runDir,
+      sessionId: receipt?.sessionId ?? null,
+      attempts: outcome.attempts,
+      retries: outcome.retries,
+    }
     if (signal.aborted || receipt?.stoppedBy) {
       const timeout = !signal.aborted && receipt?.stoppedBy === 'timeout'
       const reason = timeout ? 'timeout' : 'cancelled'
@@ -494,6 +581,8 @@ async function main(): Promise<void> {
       model: { type: 'string' },
       brief: { type: 'string' },
       timeout: { type: 'string' },
+      'max-retries': { type: 'string' },
+      'retry-delay': { type: 'string' },
       batch: { type: 'string' },
       tasks: { type: 'string' },
       target: { type: 'string', default: 'neon' },
@@ -601,8 +690,9 @@ async function main(): Promise<void> {
     process.kill(active.pid, 'SIGTERM')
     return console.log('Cancellation requested. Wait for the runner to exit before resuming.')
   }
-  const outcome = await cancellable(signal => launch(task, values, command === 'followup', { signal }))
-  if (outcome.exitCode !== 0) process.exitCode = 1
+  const retryPolicy = parseRetryPolicy(values['max-retries'], values['retry-delay'])
+  const outcome = await cancellable(signal => launchWithRetry(task, values, command === 'followup', retryPolicy, { signal }))
+  if (outcome.exitCode !== 0 || !outcome.receipt?.completed) process.exitCode = 1
 }
 
 main().catch((error: unknown) => {

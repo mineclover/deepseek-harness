@@ -98,6 +98,7 @@ export interface EventSummary {
   readonly sessionId?: string
   readonly finalSessionId?: string
   readonly finalReason?: string | null
+  readonly finalErrorCode?: string | null
   readonly finalCount: number
   readonly malformedLines: number
   readonly tools: Record<string, number>
@@ -124,10 +125,24 @@ export interface HeadlessReceipt {
   readonly sessionId?: string
   readonly finalSessionId?: string
   readonly finalReason?: string | null
+  readonly finalErrorCode?: string | null
   readonly finalCount: number
   readonly malformedLines: number
   readonly tools: Record<string, number>
   readonly completed: boolean
+}
+
+/** Automatic retry configuration for agent execution failures and premature session exits. */
+export interface RetryPolicy {
+  readonly maxRetries: number
+  readonly retryDelaySeconds: number
+}
+
+/** Decision produced after inspecting a failed or incomplete attempt. */
+export interface RetryDecision {
+  readonly shouldRetry: boolean
+  readonly mode: 'resume' | 'fresh' | 'stop'
+  readonly reason: string
 }
 
 /** Lifecycle states reported by `dsd.mjs status`. */
@@ -170,6 +185,8 @@ export interface BatchTaskSpec {
   model?: string
   dependsOn: string[]
   timeout?: number
+  maxRetries?: number
+  retryDelay?: number
   gate?: string[]
   recovery?: BatchRecoveryPolicy
 }
@@ -203,6 +220,8 @@ export interface BatchStageOutcome {
   runDir?: string
   sessionId?: string | null
   gateExitCode?: number
+  attempts?: number
+  retries?: number
   hubConnected?: boolean
   recoveryExhausted?: boolean
 }
@@ -310,6 +329,8 @@ export interface DeepSeekDispatchTask extends DispatchTaskBase {
   readonly model: string
   readonly dependsOn: readonly string[]
   readonly timeout?: number
+  readonly maxRetries?: number
+  readonly retryDelay?: number
   readonly gate?: readonly string[]
   readonly recovery?: BatchRecoveryPolicy
 }

@@ -127,8 +127,9 @@ node <skill-dir>/scripts/dsd.mjs dispatch dispatch-plan.md --mode acp \
 ```sh
 # 1. 독립 워크트리 준비 후 태스크 생성
 node <skill-dir>/scripts/dsd.mjs -P /path/to/repo new fix-parser --kind implement
-# brief.md 작성 후 실행 (기본 실행 시간 제한 없음)
+# brief.md 작성 후 실행 (기본 실행 시간 제한 없음 · 실패/조기 세션 종료 시 자동 리트라이 2회)
 node <skill-dir>/scripts/dsd.mjs -P /path/to/repo run fix-parser -C /path/to/worktree
+# 자동 리트라이 횟수/대기시간 조정 시: --max-retries 3 --retry-delay 5 (끄려면 --max-retries 0)
 
 # 2. 상태 및 결과 확인 (반드시 diff.patch와 독립 테스트로 검증)
 node <skill-dir>/scripts/dsd.mjs -P /path/to/repo status fix-parser
@@ -165,7 +166,7 @@ node <skill-dir>/scripts/dsd.mjs usage
 node --test .agents/skills/deepseek-delegate/test/*.test.mjs
 ```
 
-외부 TypeScript 모듈에서 계약을 가져다 쓸 때는 [package.json](../package.json)의 `exports`(`./contracts`, `./relay`, `./batch`, `./platform`, `./headless-reports`)를 참조합니다.
+외부 TypeScript 모듈에서 계약을 가져다 쓸 때는 [package.json](../package.json)의 `exports`(`./contracts`, `./relay`, `./retry`, `./batch`, `./platform`, `./headless-reports`)를 참조합니다.
 
 ---
 
@@ -178,3 +179,4 @@ node --test .agents/skills/deepseek-delegate/test/*.test.mjs
 | `Start a new task from a clean checkout` | 새 태스크는 깨끗한 Git 체크아웃/워크트리에서 시작해야 합니다. 이어서 수정할 때는 `followup`을 사용하세요. |
 | `A run owns this task` (`run.lock` 잔류) | `status NAME`으로 실제 실행 중인지 확인하고, 프로세스가 완전히 종료된 경우에만 작업 상태 디렉터리의 `run.lock`을 정리합니다. |
 | 장시간 실행 상태 확인 | 기본 실행 시간 제한은 없습니다. `status` 또는 `batch-status`로 관찰하고 필요할 때 `cancel`로 중지합니다. 시간 제한이 필요한 작업에는 `--timeout SECONDS` 또는 배치 태스크의 `timeout`을 명시합니다. |
+| 실행 실패 또는 완료 전 세션 조기 종료 | `run`, `followup`, `batch` 모두 기본적으로 최대 2회 자동 리트라이합니다(지수 백오프 3초→6초). 세션 ID가 이미 기록됐으면 같은 세션을 자동 `--resume`해 이어서 완료하며, 세션 생성 전 크래시면 새로 재시도합니다. 인증/쿼터 오류(`AUTH`/`QUOTA`), 수동 취소, 명시적 `--timeout`, `commit` 모드는 안전을 위해 즉시 중단합니다. |
