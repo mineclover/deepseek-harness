@@ -127,7 +127,7 @@ node <skill-dir>/scripts/dsd.mjs dispatch dispatch-plan.md --mode acp \
 ```sh
 # 1. 독립 워크트리 준비 후 태스크 생성
 node <skill-dir>/scripts/dsd.mjs -P /path/to/repo new fix-parser --kind implement
-# brief.md 작성 후 실행 (implement 기본 타임아웃 1800초, 그 외 600초)
+# brief.md 작성 후 실행 (기본 실행 시간 제한 없음)
 node <skill-dir>/scripts/dsd.mjs -P /path/to/repo run fix-parser -C /path/to/worktree
 
 # 2. 상태 및 결과 확인 (반드시 diff.patch와 독립 테스트로 검증)
@@ -177,4 +177,4 @@ node --test .agents/skills/deepseek-delegate/test/*.test.mjs
 | Windows에서 `dsh` 실행 실패 (`ENOENT` / `EINVAL`) | 글로벌 npm `dsh.cmd`가 `PATH`에 있는지 확인하세요. `platform.mjs`가 `.cmd` 심을 자동 언래핑하며, 필요 시 `DSH_BIN` 환경변수로 직접 지정할 수 있습니다. |
 | `Start a new task from a clean checkout` | 새 태스크는 깨끗한 Git 체크아웃/워크트리에서 시작해야 합니다. 이어서 수정할 때는 `followup`을 사용하세요. |
 | `A run owns this task` (`run.lock` 잔류) | `status NAME`으로 실제 실행 중인지 확인하고, 프로세스가 완전히 종료된 경우에만 작업 상태 디렉터리의 `run.lock`을 정리합니다. |
-| 긴 구현 태스크가 시간 초과 | `implement` 기본값은 1800초(30분), 그 외는 600초(10분)입니다. `--timeout SECONDS` 또는 배치 태스크의 `timeout` 필드로 조정하세요. |
+| 장시간 실행 상태 확인 | 기본 실행 시간 제한은 없습니다. `status` 또는 `batch-status`로 관찰하고 필요할 때 `cancel`로 중지합니다. 시간 제한이 필요한 작업에는 `--timeout SECONDS` 또는 배치 태스크의 `timeout`을 명시합니다. |
