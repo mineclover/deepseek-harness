@@ -1,0 +1,522 @@
+import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { batchId, batchStatus, validateBatch } from './batch.mjs'
+import { resolveProviderSpec } from './platform.mjs'
+
+export const HANDOFF_SCHEMA = 'dsd-handoff-packet/v1'
+export const DISPATCH_SCHEMA = 'dsd-dispatch-spec/v1'
+
+const TARGET_GUIDANCE = {
+  neon: {
+    label: 'Gemini 4 Neon (Planning & Documentation)',
+    instructions: [
+      'Review the verified facts, requirements, unknowns, and open decisions collected by DeepSeek V4.1 Flash below.',
+      'Propose concrete options, clarify goals and scope, and prepare a decision-ready plan for the User.',
+      'Do not lock in low-level system architecture without Astra review when structural design is involved.',
+      'Once the User approves direction, emit a fenced `json` block with `"schema": "dsd-dispatch-spec/v1"` if tasks are ready to propagate.',
+    ],
+  },
+  astra: {
+    label: 'Astra (Architecture & Technical Design)',
+    instructions: [
+      'Review the verified facts and open technical decisions below within the User-confirmed goal.',
+      'Define system boundaries, module responsibilities, interface contracts, dependencies, and verification gates.',
+      'Do not alter higher-level product goals without explicit User approval.',
+      'Emit a fenced `json` block with `"schema": "dsd-dispatch-spec/v1"` specifying scoped `implement` / `review` tasks and exact acceptance gates for DeepSeek or ACP clients.',
+    ],
+  },
+  user: {
+    label: 'User (Direct Decision)',
+    instructions: [
+      'Review the verified evidence and open decisions gathered by DeepSeek V4.1 Flash below.',
+      'Confirm the chosen option(s) and scope before forwarding to Neon, Astra, or execution.',
+    ],
+  },
+}
+
+const readJsonOptional = path => readFile(path, 'utf8').then(JSON.parse).catch(error => {
+  if (error.code !== 'ENOENT') throw error
+  return undefined
+})
+
+const readTextOptional = path => readFile(path, 'utf8').catch(error => {
+  if (error.code !== 'ENOENT') throw error
+  return ''
+})
+
+function sanitizeBlock(text, limit = 12000) {
+  return String(text ?? '').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '').trim().slice(0, limit)
+}
+
+async function loadEntryFromRunDir({ id, kind, provider, model, state, runDir, reason }) {
+  const receiptPath = runDir ? join(runDir, 'receipt.json') : null
+  const answerPath = runDir ? join(runDir, 'answer.md') : null
+  const receipt = receiptPath ? await readJsonOptional(receiptPath) : undefined
+  const answer = answerPath ? sanitizeBlock(await readTextOptional(answerPath)) : ''
+  const resolvedState = state ?? (receipt?.completed ? 'completed' : 'incomplete')
+  return {
+    id,
+    kind: kind ?? 'intake',
+    provider: provider ?? model?.split('/')[0] ?? 'amr-link',
+    model: model ?? 'amr-link/deepseek-v4.1-flash-1214',
+    state: resolvedState,
+    ...(reason ? { reason } : {}),
+    checkout: receipt?.checkout ?? null,
+    baseCommit: receipt?.baseCommit ?? null,
+    sessionId: receipt?.sessionId ?? null,
+    exitCode: receipt?.exitCode ?? null,
+    finalReason: receipt?.finalReason ?? null,
+    tools: receipt?.tools ?? {},
+    receiptPath,
+    answerPath,
+    answer,
+  }
+}
+
+export async function collectBatchEntries(stateRoot, id) {
+  const report = await batchStatus(stateRoot, id)
+  const entries = []
+  for (const row of report.tasks ?? []) {
+    const finalStage = Array.isArray(row.stages) && row.stages.length ? row.stages.at(-1) : row
+    const runDir = finalStage?.runDir ?? row.runDir ?? null
+    entries.push(await loadEntryFromRunDir({
+      id: row.id,
+      kind: row.kind ?? 'intake',
+      state: row.state,
+      reason: row.reason,
+      runDir,
+    }))
+  }
+  return {
+    source: { type: 'batch', batchId: report.id, batchState: report.state },
+    entries,
+  }
+}
+
+export async function collectTaskEntries({ openTask, listAttempts, project, taskNames }) {
+  const entries = []
+  for (const name of taskNames) {
+    const taskDir = await openTask(project, name)
+    const metadata = await readJsonOptional(join(taskDir, 'task.json'))
+    if (!metadata) throw new Error(`Task "${name}" does not exist for project ${project}`)
+    const history = await listAttempts(taskDir)
+    const last = history.at(-1)
+    const runDir = last ? join(taskDir, last, 'run') : null
+    entries.push(await loadEntryFromRunDir({
+      id: name,
+      kind: metadata.kind,
+      provider: metadata.provider,
+      model: metadata.model,
+      runDir,
+    }))
+  }
+  return {
+    source: { type: 'tasks', project, tasks: taskNames },
+    entries,
+  }
+}
+
+export function renderHandoffMarkdown(packet) {
+  const guide = TARGET_GUIDANCE[packet.target]
+  const lines = [
+    `# ${packet.title}`,
+    '',
+    `- **Schema:** \`${packet.schema}\``,
+    `- **Target:** ${guide.label}`,
+    `- **Generated:** ${packet.createdAt}`,
+    `- **Source:** ${packet.source.type === 'batch' ? `batch \`${packet.source.batchId}\` (${packet.source.batchState})` : `project \`${packet.source.project}\``}`,
+    `- **Completeness:** ${packet.summary.completed}/${packet.summary.total} completed`,
+    '',
+  ]
+  if (packet.summary.incomplete > 0) {
+    lines.push(
+      `> **Warning:** ${packet.summary.incomplete} task(s) did not complete cleanly. Review incomplete statuses before making final decisions.`,
+      '',
+    )
+  }
+  lines.push('## Handoff instructions (Human → AGY)', '')
+  for (const step of guide.instructions) lines.push(`- ${step}`)
+  lines.push(
+    '',
+    '## Collected worker runs',
+    '',
+    '| Task | Kind | State | Model | Base commit |',
+    '| --- | --- | --- | --- | --- |',
+  )
+  for (const entry of packet.entries) {
+    const commit = entry.baseCommit ? `\`${entry.baseCommit.slice(0, 10)}\`` : '—'
+    lines.push(`| \`${entry.id}\` | \`${entry.kind}\` | \`${entry.state}\` | \`${entry.model}\` | ${commit} |`)
+  }
+  lines.push('')
+  for (const entry of packet.entries) {
+    lines.push(
+      `## Findings: \`${entry.id}\``,
+      '',
+      `- **Checkout:** ${entry.checkout ? `\`${entry.checkout}\`` : '—'}`,
+      `- **Session:** ${entry.sessionId ? `\`${entry.sessionId}\`` : '—'}`,
+      `- **Receipt:** ${entry.receiptPath ? `\`${entry.receiptPath}\`` : '—'}`,
+      ...(entry.reason ? [`- **Failure/Skip reason:** \`${entry.reason}\``] : []),
+      '',
+      entry.answer || '_(No worker answer recorded.)_',
+      '',
+    )
+  }
+  return lines.join('\n')
+}
+
+export async function buildHandoffPacket({ source, entries, target = 'neon', title }) {
+  if (!Object.hasOwn(TARGET_GUIDANCE, target)) {
+    throw new Error(`Choose --target from: ${Object.keys(TARGET_GUIDANCE).join(', ')}`)
+  }
+  if (!entries.length) throw new Error('No tasks found to pack')
+  const completed = entries.filter(entry => entry.state === 'completed' || entry.state === 'passed').length
+  const packet = {
+    schema: HANDOFF_SCHEMA,
+    createdAt: new Date().toISOString(),
+    target,
+    title: title?.trim() || `AGY Handoff Packet (${target})`,
+    source,
+    summary: {
+      total: entries.length,
+      completed,
+      incomplete: entries.length - completed,
+    },
+    entries,
+  }
+  return { packet, markdown: renderHandoffMarkdown(packet) }
+}
+
+export async function writeHandoffPacket(outputPath, packet, markdown) {
+  const mdPath = resolve(outputPath)
+  const jsonPath = mdPath.endsWith('.md') ? mdPath.slice(0, -3) + '.json' : `${mdPath}.json`
+  await mkdir(dirname(mdPath), { recursive: true, mode: 0o700 })
+  await writeFile(mdPath, markdown, { mode: 0o600 })
+  await writeFile(jsonPath, JSON.stringify(packet, null, 2) + '\n', { mode: 0o600 })
+  return { markdownPath: mdPath, jsonPath }
+}
+
+/**
+ * Parse a `dsd-dispatch-spec/v1` object from either a raw JSON file or a Markdown file containing a fenced `json` block.
+ */
+export function parseDispatchSpecText(rawText) {
+  const trimmed = rawText.trim()
+  if (!trimmed) throw new Error('Dispatch spec file is empty')
+  let parsed
+  if (trimmed.startsWith('{')) {
+    parsed = JSON.parse(trimmed)
+  } else {
+    const blocks = [...rawText.matchAll(/```json\s*\r?\n([\s\S]*?)```/gi)]
+    for (const match of blocks) {
+      try {
+        const candidate = JSON.parse(match[1])
+        if (candidate?.schema === DISPATCH_SCHEMA) {
+          parsed = candidate
+          break
+        }
+      } catch {
+        // Ignore non-spec JSON fences inside narrative Markdown.
+      }
+    }
+    if (!parsed) {
+      throw new Error(`No fenced json block with "schema": "${DISPATCH_SCHEMA}" found in Markdown file`)
+    }
+  }
+  return validateDispatchSpec(parsed)
+}
+
+export function validateDispatchSpec(spec) {
+  if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {
+    throw new Error('Dispatch spec must be a JSON object')
+  }
+  if (spec.schema !== DISPATCH_SCHEMA) {
+    throw new Error(`Dispatch spec requires "schema": "${DISPATCH_SCHEMA}"`)
+  }
+  const id = batchId(spec.id)
+  if (!Array.isArray(spec.tasks) || spec.tasks.length < 1 || spec.tasks.length > 128) {
+    throw new Error('Dispatch spec must contain 1–128 tasks')
+  }
+  const seen = new Set()
+  const tasks = spec.tasks.map(input => {
+    const taskId = batchId(input?.id)
+    if (seen.has(taskId)) throw new Error(`Duplicate dispatch task: ${taskId}`)
+    seen.add(taskId)
+    const target = input.target ?? (input.projectId && input.checkoutId ? 'acp' : 'deepseek')
+    if (!['deepseek', 'acp'].includes(target)) {
+      throw new Error(`Unsupported dispatch target "${target}" for ${taskId}`)
+    }
+    const goal = typeof input.goal === 'string' ? input.goal.trim() : ''
+    const brief = typeof input.brief === 'string' ? input.brief.trim() : ''
+    if (!goal && !brief) throw new Error(`Task ${taskId} requires either "goal" or "brief"`)
+    if (target === 'deepseek') {
+      for (const field of ['project', 'checkout']) {
+        if (typeof input[field] !== 'string' || !input[field].trim()) {
+          throw new Error(`DeepSeek task ${taskId} requires ${field}`)
+        }
+      }
+      const kind = input.kind ?? 'implement'
+      if (!['implement', 'review', 'diagnose', 'intake'].includes(kind)) {
+        throw new Error(`Unsupported kind "${kind}" for ${taskId}`)
+      }
+      const route = resolveProviderSpec(input.provider, input.model)
+      return {
+        ...input,
+        id: taskId,
+        target,
+        kind,
+        provider: route.id,
+        model: route.model,
+        goal,
+        brief,
+        dependsOn: Array.isArray(input.dependsOn) ? input.dependsOn : [],
+        allowedChanges: Array.isArray(input.allowedChanges) ? input.allowedChanges : [],
+        checks: Array.isArray(input.checks) ? input.checks : [],
+      }
+    }
+    for (const field of ['projectId', 'checkoutId']) {
+      if (typeof input[field] !== 'string' || !input[field].trim()) {
+        throw new Error(`ACP task ${taskId} requires ${field}`)
+      }
+    }
+    const agent = input.agent ?? 'deepseek'
+    if (!['deepseek', 'opencode', 'codex'].includes(agent)) {
+      throw new Error(`Unsupported ACP agent "${agent}" for ${taskId}`)
+    }
+    return {
+      ...input,
+      id: taskId,
+      target,
+      agent,
+      goal,
+      brief,
+      allowedChanges: Array.isArray(input.allowedChanges) ? input.allowedChanges : [],
+      checks: Array.isArray(input.checks) ? input.checks : [],
+    }
+  })
+  return {
+    schema: DISPATCH_SCHEMA,
+    id,
+    decisionSummary: typeof spec.decisionSummary === 'string' ? spec.decisionSummary.trim() : '',
+    sourcePacket: typeof spec.sourcePacket === 'string' ? spec.sourcePacket.trim() : '',
+    tasks,
+  }
+}
+
+export function renderTaskBrief(spec, task) {
+  const lines = [
+    `# Dispatch task: ${task.id}`,
+    '',
+    ...(spec.decisionSummary ? ['## Approved decision context', '', spec.decisionSummary, ''] : []),
+    '## Goal',
+    '',
+    task.goal,
+    '',
+    '## Allowed changes',
+    '',
+    ...(task.allowedChanges.length
+      ? task.allowedChanges.map(item => `- ${item}`)
+      : [task.kind === 'implement' ? '- Keep edits strictly scoped to the goal above.' : '- Read-only: do not modify repository files.']),
+    '',
+    '## Checks and acceptance criteria',
+    '',
+    ...(task.checks.length
+      ? task.checks.map(item => `- ${item}`)
+      : ['- Verify findings or edits directly and cite exact paths and command results.']),
+    '',
+    '## Result to report',
+    '',
+    typeof task.resultToReport === 'string' && task.resultToReport.trim()
+      ? task.resultToReport.trim()
+      : 'Summarize changed paths (or findings), exact check commands executed, and any residual risks.',
+    '',
+  ]
+  return lines.join('\n')
+}
+
+export async function materializeBatchDispatch({ spec, specDir, outDir, dryRun = false }) {
+  const deepseekTasks = spec.tasks.filter(task => task.target === 'deepseek')
+  if (!deepseekTasks.length) {
+    throw new Error('Dispatch spec contains no "deepseek" tasks for --mode batch')
+  }
+  const targetDir = resolve(outDir)
+  const briefsDir = join(targetDir, 'briefs')
+  const manifestPath = join(targetDir, 'batch.json')
+  const deepseekIds = new Set(deepseekTasks.map(task => task.id))
+  const plannedBriefs = []
+  const manifestTasks = []
+
+  for (const task of deepseekTasks) {
+    const unknownDep = task.dependsOn.find(dep => !deepseekIds.has(dep))
+    if (unknownDep) {
+      throw new Error(`Batch task "${task.id}" depends on non-batch task "${unknownDep}"`)
+    }
+    const briefPath = task.brief
+      ? resolve(specDir, task.brief)
+      : join(briefsDir, `${task.id}.md`)
+    if (!task.brief) {
+      plannedBriefs.push({ path: briefPath, content: renderTaskBrief(spec, task) })
+    }
+    const entry = {
+      id: task.id,
+      project: resolve(specDir, task.project),
+      checkout: resolve(specDir, task.checkout),
+      brief: briefPath,
+      kind: task.kind,
+      provider: task.provider,
+      model: task.model,
+      dependsOn: task.dependsOn,
+      ...(task.timeout !== undefined ? { timeout: task.timeout } : {}),
+      ...(task.gate !== undefined ? { gate: task.gate } : {}),
+      ...(task.recovery !== undefined ? { recovery: task.recovery } : {}),
+    }
+    manifestTasks.push(entry)
+  }
+
+  const manifest = { id: spec.id, tasks: manifestTasks }
+  validateBatch(manifest)
+
+  if (!dryRun) {
+    await mkdir(briefsDir, { recursive: true, mode: 0o700 })
+    for (const brief of plannedBriefs) {
+      await writeFile(brief.path, brief.content, { mode: 0o600 })
+    }
+    await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n', { mode: 0o600 })
+  }
+
+  return {
+    mode: 'batch',
+    dryRun,
+    specId: spec.id,
+    manifestPath,
+    briefCount: plannedBriefs.length,
+    manifest,
+  }
+}
+
+function defaultHubTokenFile(env = process.env, platform = process.platform) {
+  if (env.ACPHUB_STATE_DIR?.trim()) return join(resolve(env.ACPHUB_STATE_DIR.trim()), 'token')
+  if (platform === 'win32' && env.LOCALAPPDATA?.trim()) {
+    return join(resolve(env.LOCALAPPDATA.trim()), 'deepseek-acp-hub', 'token')
+  }
+  return join(env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'deepseek-acp-hub', 'token')
+}
+
+async function resolveHubToken({ token, tokenFile, env = process.env }) {
+  if (token?.trim()) return token.trim()
+  if (env.ACPHUB_TOKEN?.trim()) return env.ACPHUB_TOKEN.trim()
+  const path = tokenFile?.trim() ? resolve(tokenFile.trim()) : defaultHubTokenFile(env)
+  const content = await readFile(path, 'utf8').catch(error => {
+    if (error.code === 'ENOENT') {
+      throw new Error(`Set ACPHUB_TOKEN or pass --token-file (checked ${path})`)
+    }
+    throw error
+  })
+  const trimmed = content.trim()
+  if (!trimmed) throw new Error(`Hub token file is empty: ${path}`)
+  return trimmed
+}
+
+async function hubJson(url, headers, body) {
+  const response = await fetch(url, body === undefined
+    ? { headers, signal: AbortSignal.timeout(15000) }
+    : {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15000),
+    })
+  const text = await response.text()
+  let data
+  try {
+    data = text ? JSON.parse(text) : {}
+  } catch {
+    data = { raw: text }
+  }
+  if (!response.ok) {
+    throw new Error(`ACP Hub ${response.status} at ${url}: ${data.error ?? text.slice(0, 200)}`)
+  }
+  return data
+}
+
+export async function propagateToAcpHub({
+  spec,
+  specDir,
+  hubUrl = process.env.ACPHUB_URL?.trim() || 'http://127.0.0.1:4358',
+  token,
+  tokenFile,
+  dryRun = false,
+  readyTimeoutMs = 30000,
+}) {
+  const acpTasks = spec.tasks.filter(task => task.target === 'acp')
+  if (!acpTasks.length) {
+    throw new Error('Dispatch spec contains no "acp" tasks for --mode acp')
+  }
+  const baseUrl = hubUrl.replace(/\/+$/, '')
+  const plan = []
+  for (const task of acpTasks) {
+    const promptText = task.brief
+      ? await readFile(await realpath(resolve(specDir, task.brief)), 'utf8')
+      : renderTaskBrief(spec, task)
+    plan.push({
+      taskId: task.id,
+      agent: task.agent,
+      projectId: task.projectId,
+      checkoutId: task.checkoutId,
+      runRequestId: `dispatch-${spec.id}-${task.id}-run`,
+      turnRequestId: `dispatch-${spec.id}-${task.id}-turn`,
+      promptText,
+    })
+  }
+  if (dryRun) {
+    return {
+      mode: 'acp',
+      dryRun: true,
+      specId: spec.id,
+      hubUrl: baseUrl,
+      planned: plan.map(({ promptText: _ignored, ...item }) => item),
+    }
+  }
+
+  const bearer = await resolveHubToken({ token, tokenFile })
+  const headers = { Authorization: `Bearer ${bearer}`, Accept: 'application/json' }
+  const dispatched = []
+  for (const item of plan) {
+    const created = await hubJson(`${baseUrl}/v1/runs`, headers, {
+      projectId: item.projectId,
+      checkoutId: item.checkoutId,
+      agent: item.agent,
+      clientRequestId: item.runRequestId,
+    })
+    const deadline = Date.now() + readyTimeoutMs
+    let snapshot = await hubJson(`${baseUrl}/v1/runs/${created.runId}`, headers)
+    while (snapshot.connection === 'starting' && Date.now() < deadline) {
+      await delay(150)
+      snapshot = await hubJson(`${baseUrl}/v1/runs/${created.runId}`, headers)
+    }
+    if (snapshot.connection !== 'online') {
+      throw new Error(`ACP run ${created.runId} for task "${item.taskId}" did not reach online state (state=${snapshot.connection})`)
+    }
+    const turn = await hubJson(`${baseUrl}/v1/runs/${created.runId}/turns`, headers, {
+      clientRequestId: item.turnRequestId,
+      text: item.promptText,
+    })
+    dispatched.push({
+      taskId: item.taskId,
+      agent: item.agent,
+      projectId: item.projectId,
+      checkoutId: item.checkoutId,
+      runId: created.runId,
+      turnId: turn.turnId,
+      connection: snapshot.connection,
+      model: snapshot.model ?? null,
+    })
+  }
+  return {
+    mode: 'acp',
+    dryRun: false,
+    specId: spec.id,
+    hubUrl: baseUrl,
+    dispatched,
+  }
+}

@@ -11,8 +11,12 @@ Run commands with `node <skill-dir>/scripts/dsd.mjs`. `-P PROJECT` selects the G
 | `followup NAME --brief FILE [--timeout SECONDS]` | Continue a recorded implementation or read-only session |
 | `cancel NAME` | Signal the runner for the current attempt |
 | `usage` | Check live OpenCode Go quota (`rolling`/`weekly`/`monthly`) and credential readiness |
+| `pack (--batch ID \| --tasks A,B) [--target neon\|astra\|user] [-o FILE]` | Compile completed intake/review answers into an AGY handoff packet (`md` + `json`) |
+| `dispatch SPEC_FILE [--mode batch\|acp] [--execute] [--dry-run]` | Stage or propagate a human/AGY-approved `dsd-dispatch-spec/v1` to `batch` or ACP Hub |
 | `batch MANIFEST [--dry-run]` | Validate and dispatch up to 128 DeepSeek tasks at eight concurrent slots |
 | `batch-status ID` | Print the latest persisted batch state |
+
+For the full Human-in-the-Loop Relay Packet and Dispatch Spec contract, see [relay-pipeline.md](relay-pipeline.md).
 
 ## Storage and isolation
 

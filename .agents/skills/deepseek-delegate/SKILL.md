@@ -24,6 +24,16 @@ DeepSeek V4.1 Flash operates strictly as the **worker** in the four-role collabo
 
 Use `--kind intake` (read-only) for the **decision collection & refinement pipeline**: DeepSeek inspects the target checkout/docs and produces a structured handoff (verified facts with paths, extracted requirements, unknowns/assumptions, and open decisions with options/trade-offs) for Neon, Astra, and the User without making unilateral commitments. Multiple `intake` tasks can also run in parallel via `batch`.
 
+## Human-in-the-loop AGY relay (`pack` & `dispatch`)
+
+Because AGY is always operated directly by a human, use `pack` and `dispatch` as the clean bridge between automated ACP/DeepSeek runs and AGY (see [relay-pipeline.md](references/relay-pipeline.md)):
+
+1. **Pack collected context for AGY**: `node <skill-dir>/scripts/dsd.mjs pack --batch ID --target neon|astra|user --output handoff.md` (or `-P PROJECT pack --tasks a,b`). Writes both `handoff.md` (for the human to submit to AGY) and `handoff.json`.
+2. **Human + AGY confirm plan/design** and save a `dsd-dispatch-spec/v1` JSON or Markdown file.
+3. **Propagate approved work**:
+   - Batch mode (DeepSeek Headless): `node <skill-dir>/scripts/dsd.mjs dispatch spec.md --mode batch [--dry-run | --execute]`
+   - ACP Hub mode (`deepseek` / `opencode` / `codex`): `node <skill-dir>/scripts/dsd.mjs dispatch spec.md --mode acp --hub-url http://127.0.0.1:4358 [--dry-run]`
+
 ## First-time host setup (macOS, Linux, Windows)
 
 To configure DeepSeek Harness (`$DSH_HOME` / `~/.dsh`) directly for `amr-link` + `opencode-go` without third-party proxy tools, and optionally mount this skill into Antigravity (`~/.agents/skills` and `~/.gemini/config/skills`):

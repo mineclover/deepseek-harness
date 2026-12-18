@@ -7,6 +7,15 @@ import { parseArgs, promisify } from 'node:util'
 import { batchCapacity, batchConcurrency, batchStatus, readBatch, runBatch } from './batch.mjs'
 import { reportHeadless } from './headless-reports.mjs'
 import {
+  buildHandoffPacket,
+  collectBatchEntries,
+  collectTaskEntries,
+  materializeBatchDispatch,
+  parseDispatchSpecText,
+  propagateToAcpHub,
+  writeHandoffPacket,
+} from './relay.mjs'
+import {
   ALL_PROVIDER_KEY_ENVS,
   DEFAULT_AMR_LINK_BASE_URL,
   PROVIDERS,
@@ -31,6 +40,8 @@ const usage = `Usage: node dsd.mjs [-P PROJECT] COMMAND [NAME] [options]
   followup NAME --brief FILE [--timeout SECONDS]
   cancel NAME
   usage
+  pack (--batch ID | --tasks A,B) [--target neon|astra|user] [--title TEXT] [--output FILE] [--json]
+  dispatch SPEC_FILE [--mode batch|acp] [--out-dir DIR] [--execute] [--dry-run] [--hub-url URL] [--token-file FILE]
   batch MANIFEST [--dry-run]
   batch-status ID`
 
@@ -391,18 +402,87 @@ async function main() {
       model: { type: 'string' },
       brief: { type: 'string' },
       timeout: { type: 'string' },
+      batch: { type: 'string' },
+      tasks: { type: 'string' },
+      target: { type: 'string', default: 'neon' },
+      title: { type: 'string' },
+      output: { type: 'string', short: 'o' },
+      json: { type: 'boolean', default: false },
+      mode: { type: 'string', default: 'batch' },
+      'out-dir': { type: 'string' },
+      execute: { type: 'boolean', default: false },
+      'hub-url': { type: 'string' },
+      'token-file': { type: 'string' },
       'dry-run': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     },
   })
   const [command, name, ...extra] = positionals
   if (values.help) return console.log(usage)
-  if (!['new', 'run', 'status', 'result', 'followup', 'cancel', 'usage', 'batch', 'batch-status'].includes(command)
-    || extra.length || (!name && !['status', 'usage'].includes(command))
-    || (name && command === 'usage') || (values['dry-run'] && command !== 'batch')) {
+  if (!['new', 'run', 'status', 'result', 'followup', 'cancel', 'usage', 'pack', 'dispatch', 'batch', 'batch-status'].includes(command)
+    || extra.length || (!name && !['status', 'usage', 'pack'].includes(command))
+    || (name && ['usage', 'pack'].includes(command))
+    || (values['dry-run'] && !['batch', 'dispatch'].includes(command))) {
     throw new Error(usage)
   }
   if (command === 'usage') return checkUsage()
+  if (command === 'pack') {
+    const batchArg = values.batch?.trim()
+    const tasksArg = values.tasks?.trim()
+    if (Boolean(batchArg) === Boolean(tasksArg)) {
+      throw new Error('Specify either --batch ID or --tasks NAME1,NAME2')
+    }
+    const collected = batchArg
+      ? await collectBatchEntries(stateRoot(), batchArg)
+      : await collectTaskEntries({
+        openTask,
+        listAttempts: attempts,
+        project: await repositoryRoot(values.project ?? process.cwd()),
+        taskNames: tasksArg.split(',').map(item => item.trim()).filter(Boolean),
+      })
+    const { packet, markdown } = await buildHandoffPacket({
+      ...collected,
+      target: values.target,
+      title: values.title,
+    })
+    if (values.output) {
+      const written = await writeHandoffPacket(values.output, packet, markdown)
+      return console.log(JSON.stringify({ ...written, summary: packet.summary, target: packet.target }, null, 2))
+    }
+    return console.log(values.json ? JSON.stringify(packet, null, 2) : markdown)
+  }
+  if (command === 'dispatch') {
+    if (!['batch', 'acp'].includes(values.mode)) throw new Error('Choose --mode batch or --mode acp')
+    const specPath = await realpath(name)
+    const spec = parseDispatchSpecText(await readFile(specPath, 'utf8'))
+    const specDir = join(specPath, '..')
+    if (values.mode === 'acp') {
+      const result = await propagateToAcpHub({
+        spec,
+        specDir,
+        hubUrl: values['hub-url'],
+        tokenFile: values['token-file'],
+        dryRun: Boolean(values['dry-run']),
+      })
+      return console.log(JSON.stringify(result, null, 2))
+    }
+    const outDir = values['out-dir']?.trim() || join(stateRoot(), 'dispatches', spec.id)
+    const staged = await materializeBatchDispatch({
+      spec,
+      specDir,
+      outDir,
+      dryRun: Boolean(values['dry-run']),
+    })
+    if (!values.execute || values['dry-run']) {
+      return console.log(JSON.stringify(staged, null, 2))
+    }
+    const batch = await readBatch(staged.manifestPath, repositoryRoot)
+    const report = await cancellable(signal =>
+      runBatch(stateRoot(), batch, (specItem, phase) => executeBatchStage(batch, specItem, signal, phase), signal))
+    console.log(JSON.stringify({ staged: { manifestPath: staged.manifestPath, specId: staged.specId }, report }, null, 2))
+    if (report.state !== 'passed') process.exitCode = 1
+    return
+  }
   if (command === 'batch-status') return console.log(JSON.stringify(await batchStatus(stateRoot(), name), null, 2))
   if (command === 'batch') {
     const batch = await readBatch(name, repositoryRoot)
