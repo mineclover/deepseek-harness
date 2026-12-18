@@ -30,7 +30,7 @@ export function validateBatch(manifest) {
       if (typeof input[key] !== 'string' || !input[key].trim()) throw new Error(name + ' requires ' + key)
     }
     const { kind = 'review', provider, model, dependsOn = [], timeout = 600, gate, recovery } = input
-    if (!['review', 'diagnose', 'implement'].includes(kind)) throw new Error('Unsupported batch task kind for ' + name)
+    if (!['review', 'diagnose', 'intake', 'implement'].includes(kind)) throw new Error('Unsupported batch task kind for ' + name)
     if (provider !== undefined && typeof provider !== 'string') throw new Error('Invalid provider for ' + name)
     if (model !== undefined && typeof model !== 'string') throw new Error('Invalid model for ' + name)
     if (provider !== undefined || model !== undefined) resolveProviderSpec(provider, model)

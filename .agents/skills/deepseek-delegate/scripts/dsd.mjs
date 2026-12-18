@@ -21,14 +21,16 @@ import {
 } from './platform.mjs'
 
 const runner = fileURLToPath(new URL('./run-headless.mjs', import.meta.url))
-const kinds = ['implement', 'review', 'diagnose', 'commit']
-const usage = `Usage: node dsd.mjs [-P PROJECT] COMMAND NAME [options]
-  new NAME [--kind implement|review|diagnose|commit] [--provider amr-link|opencode-go] [--model MODEL]
+const kinds = ['implement', 'review', 'diagnose', 'intake', 'commit']
+const readOnlyKinds = ['review', 'diagnose', 'intake']
+const usage = `Usage: node dsd.mjs [-P PROJECT] COMMAND [NAME] [options]
+  new NAME [--kind implement|review|diagnose|intake|commit] [--provider amr-link|opencode-go] [--model MODEL]
   run NAME -C CHECKOUT [--timeout SECONDS]
   status [NAME]
   result NAME
   followup NAME --brief FILE [--timeout SECONDS]
   cancel NAME
+  usage
   batch MANIFEST [--dry-run]
   batch-status ID`
 
@@ -77,7 +79,8 @@ async function initialize(task, project, kind, { provider, model } = {}) {
       buildHeadlessPatchYaml({ provider: route.id, model: route.model }),
       { mode: 0o600 },
     )
-    await copyFile(new URL('../references/brief.md', import.meta.url), brief)
+    const briefTemplate = kind === 'intake' ? '../references/brief-intake.md' : '../references/brief.md'
+    await copyFile(new URL(briefTemplate, import.meta.url), brief)
     await save(join(task, 'task.json'), {
       project,
       kind,
@@ -201,7 +204,7 @@ async function launch(task, values, followup, { signal, onRun, inspectChanges = 
     const runDir = join(attempt, 'run')
     const args = [runner, checkout, brief, runDir]
     if (metadata.kind === 'commit') args.push('--commit')
-    if (['review', 'diagnose'].includes(metadata.kind)) args.push('--read-only')
+    if (readOnlyKinds.includes(metadata.kind)) args.push('--read-only')
     if (inspectChanges) args.push('--inspect-changes')
     if (followup) args.push('--resume', resume.path)
     if (values.timeout) args.push('--timeout', String(values.timeout))
@@ -343,6 +346,40 @@ async function executeBatchStage(batch, spec, signal, { stage, retry, diagnosis,
   return result
 }
 
+async function checkUsage() {
+  const sourceHome = resolveDshHome(process.env)
+  const amrCred = await resolveCredentialValue(sourceHome, ['AMR_LINK_API_KEY', 'OPENDESIGN_API_KEY'], process.env)
+  const ocCred = await resolveCredentialValue(sourceHome, ['OPENCODE_API_KEY'], process.env)
+  const report = {
+    'amr-link': {
+      configured: Boolean(amrCred),
+      quotaApiAvailable: false,
+      dashboard: 'https://open-design.ai/cloud/dashboard',
+    },
+    'opencode-go': {
+      configured: Boolean(ocCred),
+      quotaApiAvailable: true,
+    },
+  }
+  if (ocCred) {
+    try {
+      const response = await fetch('https://opencode.ai/zen/go/v1/usage', {
+        headers: { Authorization: `Bearer ${ocCred.key}`, Accept: 'application/json' },
+        signal: AbortSignal.timeout(8000),
+      })
+      if (response.ok) {
+        const data = await response.json()
+        report['opencode-go'].usage = data.usage ?? data
+      } else {
+        report['opencode-go'].error = `HTTP ${response.status}`
+      }
+    } catch (error) {
+      report['opencode-go'].error = error.message
+    }
+  }
+  console.log(JSON.stringify(report, null, 2))
+}
+
 async function main() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
@@ -360,10 +397,12 @@ async function main() {
   })
   const [command, name, ...extra] = positionals
   if (values.help) return console.log(usage)
-  if (!['new', 'run', 'status', 'result', 'followup', 'cancel', 'batch', 'batch-status'].includes(command)
-    || extra.length || (!name && command !== 'status') || (values['dry-run'] && command !== 'batch')) {
+  if (!['new', 'run', 'status', 'result', 'followup', 'cancel', 'usage', 'batch', 'batch-status'].includes(command)
+    || extra.length || (!name && !['status', 'usage'].includes(command))
+    || (name && command === 'usage') || (values['dry-run'] && command !== 'batch')) {
     throw new Error(usage)
   }
+  if (command === 'usage') return checkUsage()
   if (command === 'batch-status') return console.log(JSON.stringify(await batchStatus(stateRoot(), name), null, 2))
   if (command === 'batch') {
     const batch = await readBatch(name, repositoryRoot)

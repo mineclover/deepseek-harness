@@ -4,12 +4,13 @@ Run commands with `node <skill-dir>/scripts/dsd.mjs`. `-P PROJECT` selects the G
 
 | Command | Behavior |
 | --- | --- |
-| `new NAME [--kind implement\|review\|diagnose\|commit] [--provider amr-link\|opencode-go] [--model MODEL]` | Write a brief and create task-local DSH configuration |
+| `new NAME [--kind implement\|review\|diagnose\|intake\|commit] [--provider amr-link\|opencode-go] [--model MODEL]` | Write a brief (`brief-intake.md` for `intake`) and create task-local DSH configuration |
 | `run NAME -C CHECKOUT [--timeout SECONDS]` | Launch one Headless attempt |
 | `status [NAME]` | Read the current state of one task or list the project's tasks |
 | `result NAME` | Print the receipt summary and bounded worker answer |
 | `followup NAME --brief FILE [--timeout SECONDS]` | Continue a recorded implementation or read-only session |
 | `cancel NAME` | Signal the runner for the current attempt |
+| `usage` | Check live OpenCode Go quota (`rolling`/`weekly`/`monthly`) and credential readiness |
 | `batch MANIFEST [--dry-run]` | Validate and dispatch up to 128 DeepSeek tasks at eight concurrent slots |
 | `batch-status ID` | Print the latest persisted batch state |
 
@@ -31,7 +32,7 @@ DeepSeek Harness attaches directly to `https://amr-link.open-design.ai/v1` via `
 
 | Provider | Default model | Base URL | Credential reference |
 | --- | --- | --- | --- |
-| `amr-link` (default) | `deepseek-v4.1-flash-1214` (`deepseek-v4.1-flash`, `deepseek-v4.1-flash-eco`, `deepseek-v4-pro` also pre-declared) | `https://amr-link.open-design.ai/v1` (`DSD_AMR_LINK_BASE_URL` override) | `AMR_LINK_API_KEY` (fallback: `OPENDESIGN_API_KEY`) |
+| `amr-link` (default) | `deepseek-v4.1-flash-1214` (`deepseek-v4.1-flash`, `deepseek-v4.1-flash-eco` also pre-declared; Flash-only) | `https://amr-link.open-design.ai/v1` (`DSD_AMR_LINK_BASE_URL` override) | `AMR_LINK_API_KEY` (fallback: `OPENDESIGN_API_KEY`) |
 | `opencode-go` | `deepseek-v4.1-flash` | pi-ai built-in catalog | `OPENCODE_API_KEY` |
 
 Configure `$DSH_HOME` (`~/.dsh` or `%USERPROFILE%\.dsh`) for `web`, `desktop`, `headless`, and `acp` profiles in one step:
@@ -76,7 +77,7 @@ When a run fails, review the receipt, stderr, and Git status before retrying. A 
 
 ## Parallel batches
 
-Use one trusted JSON manifest. Resolve paths relative to the manifest or pass absolute paths. Give each task a separate clean checkout and a completed brief. The batch accepts `review` (the default), `diagnose`, and `implement`, plus optional per-task `provider` and `model` fields. Specify the test or acceptance command as an argv array. The gate receives the private file paths `DSD_RECEIPT` and `DSD_ANSWER` and runs in the task checkout with provider API keys stripped.
+Use one trusted JSON manifest. Resolve paths relative to the manifest or pass absolute paths. Give each task a separate clean checkout and a completed brief. The batch accepts `review` (the default), `diagnose`, `intake`, and `implement`, plus optional per-task `provider` and `model` fields. Specify the test or acceptance command as an argv array. The gate receives the private file paths `DSD_RECEIPT` and `DSD_ANSWER` and runs in the task checkout with provider API keys stripped.
 
 ```json
 {

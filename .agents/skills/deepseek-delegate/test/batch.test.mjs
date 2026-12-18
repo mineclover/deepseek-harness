@@ -62,16 +62,17 @@ test('rejects cycles or missing dependencies before dispatch', () => {
   assert.throws(() => validateBatch({ id: 'missing', tasks: [task('a', ['b'])] }), /Unknown dependency/)
 })
 
-test('validates optional per-task provider and model fields', () => {
+test('validates optional per-task provider, model, and intake kind fields', () => {
   const batch = validateBatch({
     id: 'providers',
     tasks: [
-      { ...task('amr'), provider: 'amr-link', model: 'deepseek-v4-pro' },
+      { ...task('amr'), kind: 'intake', provider: 'amr-link', model: 'deepseek-v4.1-flash-1214' },
       { ...task('oc'), provider: 'opencode-go', model: 'deepseek-v4.1-flash' },
     ],
   })
+  assert.equal(batch.tasks[0].kind, 'intake')
   assert.equal(batch.tasks[0].provider, 'amr-link')
-  assert.equal(batch.tasks[0].model, 'deepseek-v4-pro')
+  assert.equal(batch.tasks[0].model, 'deepseek-v4.1-flash-1214')
   assert.equal(batch.tasks[1].provider, 'opencode-go')
   assert.throws(() => validateBatch({ id: 'bad-prov', tasks: [{ ...task('x'), provider: 'unknown' }] }), /Unsupported provider/)
 })

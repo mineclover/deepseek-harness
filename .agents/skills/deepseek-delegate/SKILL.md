@@ -1,6 +1,6 @@
 ---
 name: deepseek-delegate
-description: Delegate a scoped implementation, read-only review or diagnosis, or explicitly authorized local commit to DeepSeek Harness Headless across macOS, Linux, and Windows. Use when the user asks for DeepSeek delegation or to inspect, cancel, configure, or continue a DeepSeek task, then verify the result independently.
+description: Delegate scoped implementation, read-only decision intake/refinement, review, diagnosis, or explicitly authorized local commits to DeepSeek V4.1 Flash via DeepSeek Harness Headless across macOS, Linux, and Windows. Use when the user asks for DeepSeek delegation or to inspect, cancel, configure, check quota, or continue a DeepSeek task, then verify the result independently.
 ---
 
 # DeepSeek Delegate
@@ -9,7 +9,20 @@ Use `/deepseek-delegate <task>` (Antigravity, Claude Code) or `$deepseek-delegat
 
 Resolve `<skill-dir>` from the directory containing this `SKILL.md` file. All commands run with Node.js (`node <skill-dir>/scripts/dsd.mjs ...`) on macOS, Linux, and Windows without POSIX-only shell wrappers.
 
-By default, tasks route through `amr-link` (`https://amr-link.open-design.ai/v1`, `openai-completions` with DeepSeek thinking compatibility) using `deepseek-v4.1-flash-1214` and `AMR_LINK_API_KEY`. OpenCode Go (`opencode-go/deepseek-v4.1-flash`, `OPENCODE_API_KEY`) remains co-installed and selectable via `--provider opencode-go` or `DSD_PROVIDER=opencode-go`. Launching a task uses the selected provider's quota.
+By default, tasks route through `amr-link` (`https://amr-link.open-design.ai/v1`, `openai-completions` with DeepSeek thinking compatibility) using **DeepSeek V4.1 Flash** (`deepseek-v4.1-flash-1214`) and `AMR_LINK_API_KEY`. OpenCode Go (`opencode-go/deepseek-v4.1-flash`, `OPENCODE_API_KEY`) remains co-installed and selectable via `--provider opencode-go` or `DSD_PROVIDER=opencode-go`. Do not use `deepseek-v4-pro` here; keep DeepSeek strictly in its Flash worker role.
+
+## Role boundary & decision-intake pipeline
+
+DeepSeek V4.1 Flash operates strictly as the **worker** in the four-role collaboration model:
+
+| Role | Owner | Boundary |
+| --- | --- | --- |
+| Information processing & execution | **DeepSeek V4.1 Flash** | Gather facts, classify requirements, extract evidence, implement approved designs, run tests. Never finalize user intent, goals, or architecture on its own. |
+| Planning & documentation | **Gemini 4 Neon** | Shape options, refine goals, author plans and reports from DeepSeek's structured intake. |
+| Architecture & technical design | **Astra** | Own system structure, boundaries, contracts, dependencies, and technical review. |
+| Decisions | **User** | Approve goals, direction, and key design choices. |
+
+Use `--kind intake` (read-only) for the **decision collection & refinement pipeline**: DeepSeek inspects the target checkout/docs and produces a structured handoff (verified facts with paths, extracted requirements, unknowns/assumptions, and open decisions with options/trade-offs) for Neon, Astra, and the User without making unilateral commitments. Multiple `intake` tasks can also run in parallel via `batch`.
 
 ## First-time host setup (macOS, Linux, Windows)
 
@@ -24,8 +37,8 @@ Store `AMR_LINK_API_KEY` (and optionally `OPENCODE_API_KEY`) in `$DSH_HOME/.env`
 ## Lifecycle
 
 1. Resolve the requested project and checkout. Use the current Git checkout when it is the clear target. Prepare a dedicated Git checkout or worktree for an independent implementation and isolate concurrent changes. Respect the checkout's Git policy.
-2. Pick a task name and kind. Run `node <skill-dir>/scripts/dsd.mjs -P PROJECT new NAME --kind KIND [--provider amr-link|opencode-go] [--model MODEL]`. Fill the returned brief with the goal, allowed files, exact checks, and acceptance criteria. Keep credentials and unnecessary conversation history out of the brief.
-3. Run `node <skill-dir>/scripts/dsd.mjs -P PROJECT run NAME -C CHECKOUT` and wait for the process to exit. The checkout is the worker's cwd. `implement` uses `workspace-write`, and `review` and `diagnose` use `read-only`.
+2. Pick a task name and kind (`implement`, `review`, `diagnose`, `intake`, or `commit`). Run `node <skill-dir>/scripts/dsd.mjs -P PROJECT new NAME --kind KIND [--provider amr-link|opencode-go] [--model MODEL]`. Fill the returned brief with the goal, allowed files, exact checks, and acceptance criteria. Keep credentials and unnecessary conversation history out of the brief.
+3. Run `node <skill-dir>/scripts/dsd.mjs -P PROJECT run NAME -C CHECKOUT` and wait for the process to exit. The checkout is the worker's cwd. `implement` uses `workspace-write`, while `review`, `diagnose`, and `intake` use `read-only`.
 4. Run `node <skill-dir>/scripts/dsd.mjs -P PROJECT result NAME` for a bounded worker report and receipt summary. Treat the report as a claim. Compare the diff and untracked files with the authorized scope, then run the relevant checks yourself before reporting completion.
 5. For a focused revision, use `node <skill-dir>/scripts/dsd.mjs -P PROJECT followup NAME --brief FILE`. It reuses the recorded session, checkout, profile, provider, and permission mode. Keep the prior attempt's evidence.
 
@@ -39,6 +52,6 @@ Use `node <skill-dir>/scripts/dsd.mjs batch MANIFEST --dry-run` to review the ta
 
 Review and stage only the authorized files. Use `new NAME --kind commit` and ask for one commit of the existing staged snapshot. Pass an isolated checkout whose Git directory is inside its root. The runner verifies the exact committed tree, expected parent, and clean worktree. Keep remote publishing with the supervisor unless the user authorizes it. Report the verified commit hash and changed paths.
 
-## Status and cancellation
+## Status, quota, and cancellation
 
-Use `status [NAME]` on demand and `cancel NAME` to request a stop. Wait for the active run to exit before starting a follow-up. A cancelled or failed task can leave file edits or a local commit, so inspect the checkout before further mutation.
+Use `status [NAME]` on demand, `usage` to check live OpenCode Go rolling/weekly/monthly quota and provider key readiness, and `cancel NAME` to request a stop. Wait for the active run to exit before starting a follow-up. A cancelled or failed task can leave file edits or a local commit, so inspect the checkout before further mutation.

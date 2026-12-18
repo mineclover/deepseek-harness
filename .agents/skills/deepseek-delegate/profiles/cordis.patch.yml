@@ -49,15 +49,6 @@
               low: low
               high: high
               max: max
-          - id: deepseek-v4-pro
-            name: DeepSeek V4 Pro
-            input:
-              - text
-            contextWindow: 1048000
-            maxTokens: 128000
-            reasoningEfforts:
-              high: high
-              max: max
     - id: llm-pi-ai-opencode-go
       name: '@deepseek-ai/dsh-llm-pi-ai/provider'
       config:

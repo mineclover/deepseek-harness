@@ -294,7 +294,6 @@ export function buildHomePatchYaml({ baseURL = DEFAULT_AMR_LINK_BASE_URL, extraA
     'deepseek-v4.1-flash-1214',
     'deepseek-v4.1-flash',
     'deepseek-v4.1-flash-eco',
-    'deepseek-v4-pro',
   ])
   const customModelsYaml = extraAmrModels
     .filter(id => id && !knownAmrModels.has(id))
@@ -363,15 +362,6 @@ export function buildHomePatchYaml({ baseURL = DEFAULT_AMR_LINK_BASE_URL, extraA
     '            reasoningEfforts:',
     '              off:',
     '              low: low',
-    '              high: high',
-    '              max: max',
-    '          - id: deepseek-v4-pro',
-    '            name: DeepSeek V4 Pro',
-    '            input:',
-    '              - text',
-    '            contextWindow: 1048000',
-    '            maxTokens: 128000',
-    '            reasoningEfforts:',
     '              high: high',
     '              max: max',
     ...(customModelsYaml ? [customModelsYaml] : []),

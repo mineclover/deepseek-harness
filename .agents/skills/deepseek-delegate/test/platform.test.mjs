@@ -44,6 +44,7 @@ test('defaults to amr-link/deepseek-v4.1-flash-1214 and supports opencode-go and
     assert.match(yaml, /thinkingFormat: deepseek/)
     assert.match(yaml, /id: deepseek-chat/)
     assert.match(yaml, /id: llm-pi-ai-opencode-go/)
+    assert.doesNotMatch(yaml, /deepseek-v4-pro/)
   } finally {
     if (prevProvider !== undefined) process.env.DSD_PROVIDER = prevProvider
     if (prevModel !== undefined) process.env.DSD_MODEL = prevModel
@@ -130,12 +131,16 @@ test('dsd.mjs new generates task-local AMR Link and OpenCode Go patches cleanly'
 
     const { stdout: ocBrief } = await exec(
       process.execPath,
-      [dsdScript, '-P', repo, 'new', 'oc-task', '--kind', 'diagnose', '--provider', 'opencode-go'],
+      [dsdScript, '-P', repo, 'new', 'oc-task', '--kind', 'intake', '--provider', 'opencode-go'],
       { env: { ...process.env, DEEPSEEK_DELEGATE_HOME: state } },
     )
     const ocJson = JSON.parse(await readFile(join(ocBrief.trim(), '..', 'task.json'), 'utf8'))
+    assert.equal(ocJson.kind, 'intake')
     assert.equal(ocJson.provider, 'opencode-go')
     assert.equal(ocJson.model, 'opencode-go/deepseek-v4.1-flash')
+    const intakeBriefText = await readFile(ocBrief.trim(), 'utf8')
+    assert.match(intakeBriefText, /Decision Intake & Refinement Brief/)
+    assert.match(intakeBriefText, /Open decisions for User/)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
