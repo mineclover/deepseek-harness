@@ -18,7 +18,7 @@ const skillDir = resolve(fileURLToPath(new URL('..', import.meta.url)))
 
 const usage = `Usage: node setup-dsh.mjs [options]
   --provider amr-link|opencode-go   Default model provider (default: amr-link)
-  --model MODEL                     Default model id (default: deepseek-v4.1-flash)
+  --model MODEL                     Default model id (default: deepseek-v4.1-flash-1214 for amr-link)
   --base-url URL                    AMR Link base URL (default: ${DEFAULT_AMR_LINK_BASE_URL})
   --dsh-home PATH                   Override DSH_HOME (default: $DSH_HOME or ~/.dsh)
   --mount-agy                       Link this skill into ~/.agents/skills and ~/.gemini/config/skills

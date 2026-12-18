@@ -55,7 +55,7 @@ export function reportHeadless(directory, metadata, path = reportSocket()) {
     if (socket.writableLength > 64 * 1024) return socket.destroy()
     socket.write(JSON.stringify(frame) + '\n')
   }
-  send({ type: 'begin', agent: 'deepseek', model: metadata.model || 'amr-link/deepseek-v4.1-flash', ...metadata })
+  send({ type: 'begin', agent: 'deepseek', model: metadata.model || 'amr-link/deepseek-v4.1-flash-1214', ...metadata })
   const ingest = headlessEvents(send)
   async function drain() {
     const file = await open(join(directory, 'events.jsonl'), 'r').catch(() => null)

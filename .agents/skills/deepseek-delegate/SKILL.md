@@ -9,7 +9,7 @@ Use `/deepseek-delegate <task>` (Antigravity, Claude Code) or `$deepseek-delegat
 
 Resolve `<skill-dir>` from the directory containing this `SKILL.md` file. All commands run with Node.js (`node <skill-dir>/scripts/dsd.mjs ...`) on macOS, Linux, and Windows without POSIX-only shell wrappers.
 
-By default, tasks route through `amr-link` (`https://amr-link.open-design.ai/v1`, `openai-completions` with DeepSeek thinking compatibility) using `deepseek-v4.1-flash` and `AMR_LINK_API_KEY`. OpenCode Go (`opencode-go/deepseek-v4.1-flash`, `OPENCODE_API_KEY`) remains co-installed and selectable via `--provider opencode-go` or `DSD_PROVIDER=opencode-go`. Launching a task uses the selected provider's quota.
+By default, tasks route through `amr-link` (`https://amr-link.open-design.ai/v1`, `openai-completions` with DeepSeek thinking compatibility) using `deepseek-v4.1-flash-1214` and `AMR_LINK_API_KEY`. OpenCode Go (`opencode-go/deepseek-v4.1-flash`, `OPENCODE_API_KEY`) remains co-installed and selectable via `--provider opencode-go` or `DSD_PROVIDER=opencode-go`. Launching a task uses the selected provider's quota.
 
 ## First-time host setup (macOS, Linux, Windows)
 

@@ -14,13 +14,36 @@
           requiresReasoningContentOnAssistantMessages: true
           thinkingFormat: deepseek
         models:
+          - id: deepseek-v4.1-flash-1214
+            name: DeepSeek V4.1 Flash (1214)
+            input:
+              - text
+              - image
+            contextWindow: 1048000
+            maxTokens: 32000
+            reasoningEfforts:
+              off:
+              low: low
+              high: high
+              max: max
           - id: deepseek-v4.1-flash
             name: DeepSeek V4.1 Flash
             input:
               - text
               - image
-            contextWindow: 1000000
-            maxTokens: 384000
+            contextWindow: 1048000
+            maxTokens: 128000
+            reasoningEfforts:
+              off:
+              low: low
+              high: high
+              max: max
+          - id: deepseek-v4.1-flash-eco
+            name: DeepSeek V4.1 Flash Eco
+            input:
+              - text
+            contextWindow: 1048000
+            maxTokens: 128000
             reasoningEfforts:
               off:
               low: low
@@ -30,8 +53,8 @@
             name: DeepSeek V4 Pro
             input:
               - text
-            contextWindow: 1000000
-            maxTokens: 384000
+            contextWindow: 1048000
+            maxTokens: 128000
             reasoningEfforts:
               high: high
               max: max

@@ -22,7 +22,7 @@ import { runSetup } from '../scripts/setup-dsh.mjs'
 const exec = promisify(execFile)
 const dsdScript = fileURLToPath(new URL('../scripts/dsd.mjs', import.meta.url))
 
-test('defaults to amr-link/deepseek-v4.1-flash and supports opencode-go and custom models', () => {
+test('defaults to amr-link/deepseek-v4.1-flash-1214 and supports opencode-go and custom models', () => {
   const prevProvider = process.env.DSD_PROVIDER
   const prevModel = process.env.DSD_MODEL
   delete process.env.DSD_PROVIDER
@@ -30,7 +30,7 @@ test('defaults to amr-link/deepseek-v4.1-flash and supports opencode-go and cust
   try {
     const def = resolveProviderSpec()
     assert.equal(def.id, 'amr-link')
-    assert.equal(def.model, 'deepseek-v4.1-flash')
+    assert.equal(def.model, 'deepseek-v4.1-flash-1214')
     assert.equal(def.apiKeyEnv, 'AMR_LINK_API_KEY')
 
     const oc = resolveProviderSpec('opencode-go')
@@ -124,9 +124,9 @@ test('dsd.mjs new generates task-local AMR Link and OpenCode Go patches cleanly'
     const taskDir = join(briefPath.trim(), '..')
     const taskJson = JSON.parse(await readFile(join(taskDir, 'task.json'), 'utf8'))
     assert.equal(taskJson.provider, 'amr-link')
-    assert.equal(taskJson.model, 'amr-link/deepseek-v4.1-flash')
+    assert.equal(taskJson.model, 'amr-link/deepseek-v4.1-flash-1214')
     const headlessPatch = await readFile(join(taskDir, 'home', 'profiles', 'headless', 'cordis.patch.yml'), 'utf8')
-    assert.equal(headlessPatch, buildHeadlessPatchYaml({ provider: 'amr-link', model: 'deepseek-v4.1-flash' }))
+    assert.equal(headlessPatch, buildHeadlessPatchYaml({ provider: 'amr-link', model: 'deepseek-v4.1-flash-1214' }))
 
     const { stdout: ocBrief } = await exec(
       process.execPath,
@@ -151,7 +151,7 @@ test('setup-dsh.mjs writes all four DSH profiles and supports dry-run', async ()
 
     const applied = await runSetup(['--dsh-home', dshHome, '--skip-verify'])
     assert.equal(applied.dryRun, false)
-    assert.equal(applied.defaultRoute, 'amr-link/deepseek-v4.1-flash')
+    assert.equal(applied.defaultRoute, 'amr-link/deepseek-v4.1-flash-1214')
     const homePatch = await readFile(join(dshHome, 'cordis.patch.yml'), 'utf8')
     assert.match(homePatch, /provider: amr-link/)
     assert.match(homePatch, /provider: opencode-go/)

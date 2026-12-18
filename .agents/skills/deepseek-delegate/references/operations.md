@@ -31,7 +31,7 @@ DeepSeek Harness attaches directly to `https://amr-link.open-design.ai/v1` via `
 
 | Provider | Default model | Base URL | Credential reference |
 | --- | --- | --- | --- |
-| `amr-link` (default) | `deepseek-v4.1-flash` (`deepseek-v4-pro` also pre-declared) | `https://amr-link.open-design.ai/v1` (`DSD_AMR_LINK_BASE_URL` override) | `AMR_LINK_API_KEY` (fallback: `OPENDESIGN_API_KEY`) |
+| `amr-link` (default) | `deepseek-v4.1-flash-1214` (`deepseek-v4.1-flash`, `deepseek-v4.1-flash-eco`, `deepseek-v4-pro` also pre-declared) | `https://amr-link.open-design.ai/v1` (`DSD_AMR_LINK_BASE_URL` override) | `AMR_LINK_API_KEY` (fallback: `OPENDESIGN_API_KEY`) |
 | `opencode-go` | `deepseek-v4.1-flash` | pi-ai built-in catalog | `OPENCODE_API_KEY` |
 
 Configure `$DSH_HOME` (`~/.dsh` or `%USERPROFILE%\.dsh`) for `web`, `desktop`, `headless`, and `acp` profiles in one step:
@@ -89,7 +89,7 @@ Use one trusted JSON manifest. Resolve paths relative to the manifest or pass ab
       "brief": "streaming.md",
       "kind": "review",
       "provider": "amr-link",
-      "model": "deepseek-v4.1-flash",
+      "model": "deepseek-v4.1-flash-1214",
       "timeout": 150,
       "gate": ["node", "/path/to/check-streaming.mjs"]
     },

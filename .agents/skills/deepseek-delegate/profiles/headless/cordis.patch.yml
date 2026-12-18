@@ -1,7 +1,7 @@
 - id: agent-default-model
   config:
     provider: amr-link
-    model: deepseek-v4.1-flash
+    model: deepseek-v4.1-flash-1214
 - id: llm-deepseek
   disabled: true
 - id: llm-deepseek-account
