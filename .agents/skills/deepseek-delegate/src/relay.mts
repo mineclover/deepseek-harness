@@ -102,7 +102,7 @@ function readTextOptional(path: string): Promise<string> {
   })
 }
 
-function sanitizeBlock(text: string | null | undefined, limit = 12000): string {
+function sanitizeBlock(text: string | null | undefined, limit = 32000): string {
   return String(text ?? '').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '').trim().slice(0, limit)
 }
 

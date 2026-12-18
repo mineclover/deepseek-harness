@@ -56,6 +56,14 @@ import {
   parseRetryPolicy,
   retryBackoffMs,
 } from './retry.mjs'
+import {
+  defaultGptSpaceRoot,
+  findSpaceCatalogEntry,
+  inspectAllSpaces,
+  inspectSpaceReadiness,
+  renderSpaceReadinessBrief,
+  renderSpaceReadinessMatrix,
+} from './space-readiness.mjs'
 
 const runner = fileURLToPath(new URL('./run-headless.mjs', import.meta.url))
 const kinds: readonly TaskKind[] = ['implement', 'review', 'diagnose', 'intake', 'commit']
@@ -71,6 +79,7 @@ const usage = `Usage: node dsd.mjs [-P PROJECT] COMMAND [NAME] [options]
   pack (--batch ID | --tasks A,B) [--target neon|astra|user] [--title TEXT] [--output FILE] [--json]
   pack-plans --root DIR [--handoff-dir DIR] [--plan PLAN_ID] [--target astra|neon|user] [--title TEXT] [--output FILE] [--json]
   lane-tick --root DIR [--lane FILE] [--handoff-dir DIR] [--provider amr-link|opencode-go] [--model MODEL] [--timeout SECONDS] [--max-retries N] [--retry-delay SECONDS] [--dry-run]
+  space-readiness (--all | --space ALIAS) [--gpt-space-root DIR] [--handoff-dir DIR] [--run] [--target neon|astra|user] [--output FILE] [--dry-run] [--json]
   dispatch SPEC_FILE [--mode batch|acp] [--out-dir DIR] [--execute] [--dry-run] [--hub-url URL] [--token-file FILE]
   batch MANIFEST [--dry-run]
   batch-status ID`
@@ -597,6 +606,10 @@ async function main(): Promise<void> {
       lane: { type: 'string' },
       'handoff-dir': { type: 'string' },
       plan: { type: 'string' },
+      space: { type: 'string' },
+      'gpt-space-root': { type: 'string' },
+      all: { type: 'boolean', default: false },
+      run: { type: 'boolean', default: false },
       target: { type: 'string' },
       title: { type: 'string' },
       output: { type: 'string', short: 'o' },
@@ -613,13 +626,88 @@ async function main(): Promise<void> {
   const [command, name, ...extra] = positionals
   if (values.help) return console.log(usage)
   if (!command
-    || !['new', 'run', 'status', 'result', 'followup', 'cancel', 'usage', 'pack', 'pack-plans', 'lane-tick', 'dispatch', 'batch', 'batch-status'].includes(command)
-    || extra.length || (!name && !['status', 'usage', 'pack', 'pack-plans', 'lane-tick'].includes(command))
-    || (name && ['usage', 'pack', 'pack-plans', 'lane-tick'].includes(command))
-    || (values['dry-run'] && !['batch', 'dispatch', 'lane-tick'].includes(command))) {
+    || !['new', 'run', 'status', 'result', 'followup', 'cancel', 'usage', 'pack', 'pack-plans', 'lane-tick', 'space-readiness', 'dispatch', 'batch', 'batch-status'].includes(command)
+    || extra.length || (!name && !['status', 'usage', 'pack', 'pack-plans', 'lane-tick', 'space-readiness'].includes(command))
+    || (name && ['usage', 'pack', 'pack-plans', 'lane-tick', 'space-readiness'].includes(command))
+    || (values['dry-run'] && !['batch', 'dispatch', 'lane-tick', 'space-readiness'].includes(command))) {
     throw new Error(usage)
   }
   if (command === 'usage') return checkUsage()
+  if (command === 'space-readiness') {
+    const gptSpaceRoot = values['gpt-space-root']?.trim() || defaultGptSpaceRoot()
+    const handoffDir = values['handoff-dir']?.trim() || 'worker_handoff'
+    if (values.all && values.space) {
+      throw new Error('Specify either --all or --space ALIAS, not both')
+    }
+    if (!values.all && !values.space?.trim()) {
+      throw new Error('Specify --all or --space ALIAS for space-readiness')
+    }
+    if (values.all) {
+      const reports = await inspectAllSpaces(gptSpaceRoot, handoffDir)
+      return console.log(values.json ? JSON.stringify(reports, null, 2) : renderSpaceReadinessMatrix(reports))
+    }
+    const entry = await findSpaceCatalogEntry(values.space!.trim(), gptSpaceRoot)
+    const report = await inspectSpaceReadiness(entry, gptSpaceRoot, handoffDir)
+    const briefText = renderSpaceReadinessBrief(report, gptSpaceRoot)
+    if (!values.run) {
+      if (values.output) {
+        const outPath = values.output
+        await mkdir(join(outPath, '..'), { recursive: true, mode: 0o700 })
+        await writeFile(outPath, briefText, { mode: 0o600 })
+        return console.log(JSON.stringify({ ...report, briefPath: outPath }, null, 2))
+      }
+      return console.log(JSON.stringify(values['dry-run'] ? { ...report, brief: briefText } : report, null, 2))
+    }
+    if (!report.mirror.exists) {
+      throw new Error(`Space mirror missing at ${report.mirror.indexPath}. Run: pnpm --dir ~/workflow/chatgpt-hub space:mirror pull ${report.alias}`)
+    }
+    if (!report.repo.path || !report.repo.exists || !report.repo.isGitRepo) {
+      throw new Error(`Linked Git repository required before --run (repo=${report.repo.path ?? '(none)'}, isGitRepo=${String(report.repo.isGitRepo)})`)
+    }
+    const gitRoot = await repositoryRoot(report.repo.path)
+    const route = resolveProviderSpec(values.provider, values.model)
+    const slug = report.alias.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 28) || 'space'
+    const taskName = `readiness-${slug}-${Date.now().toString(36)}`
+    const task = await openTask(gitRoot, taskName)
+    const briefPath = await initialize(task, gitRoot, 'intake', { provider: route.id, model: route.model })
+    await writeFile(briefPath, briefText, { mode: 0o600 })
+    const retryPolicy = parseRetryPolicy(values['max-retries'], values['retry-delay'])
+    const outcome = await cancellable(signal => launchWithRetry(
+      task,
+      { checkout: gitRoot, cwd: report.repo.path!, timeout: values.timeout },
+      false,
+      retryPolicy,
+      { signal, inspectChanges: true },
+    ))
+    let handoffPacket: { markdownPath: string; jsonPath: string } | undefined
+    if (values.output && outcome.receipt?.completed) {
+      const collected = await collectTaskEntries({
+        openTask,
+        listAttempts: attempts,
+        project: gitRoot,
+        taskNames: [taskName],
+      })
+      const { packet, markdown } = await buildHandoffPacket({
+        ...collected,
+        target: values.target ?? 'neon',
+        title: values.title ?? `Space Readiness Handoff (${report.alias})`,
+      })
+      handoffPacket = await writeHandoffPacket(values.output, packet, markdown)
+    }
+    console.log(JSON.stringify({
+      status: outcome.receipt?.completed ? 'completed' : 'requires review',
+      alias: report.alias,
+      taskName,
+      repo: report.repo.path,
+      attempts: outcome.attempts,
+      retries: outcome.retries,
+      runDir: outcome.runDir,
+      sessionId: outcome.receipt?.sessionId ?? null,
+      ...(handoffPacket ? { handoffPacket } : {}),
+    }, null, 2))
+    if (outcome.exitCode !== 0 || !outcome.receipt?.completed) process.exitCode = 1
+    return
+  }
   if (command === 'pack-plans') {
     const queueRoot = values.root ?? values.project ?? process.cwd()
     const collected = await collectProposedPlanEntries({

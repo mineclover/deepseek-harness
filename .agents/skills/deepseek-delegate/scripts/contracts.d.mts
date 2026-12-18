@@ -287,6 +287,71 @@ export interface LaneTickInspection {
     readonly shimPath: string | null;
     readonly brief: string;
 }
+/** One parsed row from `gpt_space/CATALOG.md`. */
+export interface SpaceCatalogEntry {
+    readonly alias: string;
+    readonly name: string;
+    readonly spaceId: string;
+    readonly pages: number;
+    readonly verified: number;
+    readonly extRefs: number;
+    readonly attachments: number;
+    readonly hashAlgorithm: string;
+    readonly syncedAt: string;
+    readonly lastChecked: string;
+    readonly chatGptUrl: string | null;
+    readonly localIndexPath: string;
+    readonly linkedRepo: string | null;
+}
+/** Deterministic pre-orchestration readiness stage for a ChatGPT Space project. */
+export type SpaceReadinessStage = 'unlinked_or_missing' | 'mirror_drift' | 'needs_intake' | 'queue_paused' | 'queue_pending_plan_approval' | 'queue_ready';
+/** Zero-token structural readiness scorecard for one Space project (`dsd.mjs space-readiness`). */
+export interface SpaceReadinessReport {
+    readonly alias: string;
+    readonly name: string;
+    readonly spaceId: string;
+    readonly stage: SpaceReadinessStage;
+    readonly mirror: {
+        readonly dir: string;
+        readonly indexPath: string;
+        readonly exists: boolean;
+        readonly hasMirrorMeta: boolean;
+        readonly hasIdMap: boolean;
+        readonly pages: number;
+        readonly verified: number;
+        readonly syncedAt: string;
+    };
+    readonly repo: {
+        readonly path: string | null;
+        readonly exists: boolean;
+        readonly isGitRepo: boolean;
+        readonly hasPackageJson: boolean;
+        readonly hasAgentsMd: boolean;
+    };
+    readonly issues: {
+        readonly path: string | null;
+        readonly openItems: number;
+        readonly doneItems: number;
+    };
+    readonly queue: {
+        readonly handoffDir: string | null;
+        readonly hasBlueprint: boolean;
+        readonly hasManifest: boolean;
+        readonly hasLanes: boolean;
+        readonly hasShim: boolean;
+        readonly paused: boolean;
+        readonly pendingPlans: readonly string[];
+    };
+    readonly gates: {
+        readonly g1SourceAndTargetPinned: 'pass' | 'fail';
+        readonly g2OpenDecisionsCheck: 'pending_intake' | 'blocked_by_plan' | 'clear';
+        readonly g3AtomicPacketsCheck: 'pending_intake' | 'ready';
+        readonly g4VerifyRulesCheck: 'pending_intake' | 'ready';
+        readonly g5BoundaryCheck: 'pending_intake' | 'ready';
+    };
+    readonly nextCommand: string;
+    readonly warnings: readonly string[];
+}
 /** Normalized per-task record embedded inside an AGY handoff packet. */
 export interface HandoffEntry {
     readonly id: string;

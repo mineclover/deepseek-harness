@@ -159,7 +159,7 @@ async function summarizeEvents(file: string): Promise<EventSummary> {
       if (typeof event.sessionId === 'string') finalSessionId = event.sessionId
       finalReason = typeof event.reason?.kind === 'string' ? event.reason.kind : null
       finalErrorCode = typeof event.reason?.error?.code === 'string' ? event.reason.error.code : null
-      answer = typeof event.text === 'string' ? event.text.slice(0, 4000).replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '') : ''
+      answer = typeof event.text === 'string' ? event.text.slice(0, 32000).replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '') : ''
     }
   }
   return { sessionId, finalSessionId, finalReason, finalErrorCode, finalCount, malformedLines, tools, answer }
@@ -238,7 +238,7 @@ async function main(): Promise<void> {
       }
       stagedTree = git(checkout, 'write-tree').trim()
       stagedPatch = git(checkout, 'diff', '--cached', '--no-ext-diff', '--no-textconv', '--binary', '--')
-    } else if (!baseCommit) {
+    } else if (!baseCommit && !values['read-only']) {
       throw new Error('Implementation mode needs an existing base commit. To commit prepared files, use --commit.')
     }
     const version = command('dsh', ['--version'], checkout).trim()

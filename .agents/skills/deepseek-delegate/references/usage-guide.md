@@ -170,7 +170,26 @@ node <acp-file-queue>/src/cli.ts probe --root /path/to/queue-repo --agent deepse
 node <acp-file-queue>/src/cli.ts run --role maker --root /path/to/queue-repo --agent deepseek --max-tasks 1
 ```
 
-### D. 쿼터 확인 및 프로바이더 전환
+### D. ChatGPT Space -> 오케스트레이션 착수 준비도 점검 (`space-readiness`)
+
+`~/workflow/gpt_space/CATALOG.md`에 미러링된 프로젝트 중 어떤 프로젝트가 오케스트레이션(File-as-Queue)에 들어갈 준비가 되었는지 5대 Readiness Gate로 점검합니다:
+
+```sh
+# 1. 전체 26개 Space의 미러·레포·열린 이슈·큐 상태를 0토큰으로 요약
+node <skill-dir>/scripts/dsd.mjs space-readiness --all
+
+# 2. 특정 Space의 5대 Readiness Gate 점검 브리프 미리보기 (0토큰)
+node <skill-dir>/scripts/dsd.mjs space-readiness --space agent-orchestration --dry-run
+
+# 3. DeepSeek V4.1 Flash(read-only)로 실제 준비도 점검을 실행하고 AGY(Neon/Astra) 투입 패킷까지 자동 생성
+node <skill-dir>/scripts/dsd.mjs space-readiness \
+  --space agent-orchestration \
+  --run \
+  --target neon \
+  --output /tmp/agent-orchestration-readiness.md
+```
+
+### E. 쿼터 확인 및 프로바이더 전환
 
 ```sh
 # OpenCode Go 실시간 잔여 쿼터(5시간/주간/월간) + 양쪽 키 준비 상태 확인

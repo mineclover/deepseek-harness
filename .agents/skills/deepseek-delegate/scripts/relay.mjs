@@ -61,7 +61,7 @@ function readTextOptional(path) {
         throw error;
     });
 }
-function sanitizeBlock(text, limit = 12000) {
+function sanitizeBlock(text, limit = 32000) {
     return String(text ?? '').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '').trim().slice(0, limit);
 }
 async function loadEntryFromRunDir({ id, kind, provider, model, state, runDir, reason, }) {

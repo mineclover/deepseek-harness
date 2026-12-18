@@ -28,6 +28,10 @@
     "./headless-reports": {
       "types": "./scripts/headless-reports.d.mts",
       "import": "./scripts/headless-reports.mjs"
+    },
+    "./space-readiness": {
+      "types": "./scripts/space-readiness.d.mts",
+      "import": "./scripts/space-readiness.mjs"
     }
   },
   "scripts": {
