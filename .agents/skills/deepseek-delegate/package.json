@@ -1,0 +1,35 @@
+{
+  "name": "deepseek-delegate-skill",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "TypeScript-built cross-platform DeepSeek V4.1 Flash delegation and AGY human-in-the-loop relay pipeline.",
+  "exports": {
+    "./contracts": {
+      "types": "./scripts/contracts.d.mts",
+      "import": "./scripts/contracts.mjs"
+    },
+    "./platform": {
+      "types": "./scripts/platform.d.mts",
+      "import": "./scripts/platform.mjs"
+    },
+    "./batch": {
+      "types": "./scripts/batch.d.mts",
+      "import": "./scripts/batch.mjs"
+    },
+    "./relay": {
+      "types": "./scripts/relay.d.mts",
+      "import": "./scripts/relay.mjs"
+    },
+    "./headless-reports": {
+      "types": "./scripts/headless-reports.d.mts",
+      "import": "./scripts/headless-reports.mjs"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test test/*.test.mjs",
+    "check": "npm run typecheck && npm run build && npm test"
+  }
+}
