@@ -14,7 +14,7 @@ Run commands with `node <skill-dir>/scripts/dsd.mjs`. `-P PROJECT` selects the G
 | `pack (--batch ID \| --tasks A,B) [--target neon\|astra\|user] [-o FILE]` | Compile completed intake/review answers into an AGY handoff packet (`md` + `json`) |
 | `pack-plans --root DIR [--handoff-dir DIR] [--plan ID] [--target astra\|neon\|user] [-o FILE]` | Compile Fail-Closed `worker_handoff/plans/*.proposed.json` files into an AGY approval packet with `approve-plan` commands |
 | `lane-tick --root DIR [--lane FILE] [--handoff-dir DIR] [--provider ...] [--max-retries N] [--dry-run]` | Check `PAUSE` first (0 tokens) and execute 1 File-as-Queue lane tick inside `<root>` |
-| `space-readiness (--all \| --space ALIAS) [--gpt-space-root DIR] [--run] [--target neon\|astra\|user] [-o FILE] [--dry-run] [--json]` | Run 0-token Space mirror/repo readiness scan over `CATALOG.md`, generate a 5-Gate intake brief, or run read-only readiness intake and pack for AGY |
+| `readiness (--root DIR [--source A,B] \| --space ALIAS \| --all-spaces) [--run] [--target neon\|astra\|user] [-o FILE] [--dry-run] [--json]` | Run 0-token readiness pre-check for any repo/input channel (local docs, external sources, or ChatGPT Space adapter), generate a 5-Gate intake brief, or run read-only intake and pack for AGY (`space-readiness` remains a valid alias) |
 | `dispatch SPEC_FILE [--mode batch\|acp] [--execute] [--dry-run]` | Stage or propagate a human/AGY-approved `dsd-dispatch-spec/v1` to `batch` or ACP Hub |
 | `batch MANIFEST [--dry-run]` | Validate and dispatch up to 128 DeepSeek tasks at eight concurrent slots |
 | `batch-status ID` | Print the latest persisted batch state |

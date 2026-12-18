@@ -1,4 +1,4 @@
-import type { SpaceCatalogEntry, SpaceReadinessReport } from './contracts.mjs';
+import type { SpaceCatalogEntry, SpaceReadinessReport, WorkspaceReadinessReport } from './contracts.mjs';
 /**
  * Resolve the local ChatGPT Space mirror root (`GPT_SPACE_ROOT` or `~/workflow/gpt_space`).
  */
@@ -16,7 +16,18 @@ export declare function parseSpaceCatalogMarkdown(content: string): SpaceCatalog
  */
 export declare function loadSpaceCatalog(gptSpaceRoot?: string): Promise<SpaceCatalogEntry[]>;
 /**
- * Perform a zero-token deterministic readiness check for one Space catalog entry.
+ * Perform a zero-token, source-agnostic readiness check for any local workspace plus optional external source paths.
+ */
+export declare function inspectWorkspaceReadiness({ root, id, title, sources, handoffDirName, issueCandidates, }: {
+    root: string;
+    id?: string;
+    title?: string;
+    sources?: readonly string[];
+    handoffDirName?: string;
+    issueCandidates?: readonly string[];
+}): Promise<WorkspaceReadinessReport>;
+/**
+ * Perform a zero-token deterministic readiness check for one ChatGPT Space input-channel entry.
  */
 export declare function inspectSpaceReadiness(entry: SpaceCatalogEntry, gptSpaceRoot?: string, handoffDirName?: string): Promise<SpaceReadinessReport>;
 /**
@@ -32,6 +43,13 @@ export declare function findSpaceCatalogEntry(query: string, gptSpaceRoot?: stri
  */
 export declare function renderSpaceReadinessMatrix(reports: readonly SpaceReadinessReport[]): string;
 /**
- * Render a deterministic read-only DeepSeek V4.1 Flash intake brief for evaluating the 5 Readiness Gates.
+ * Render a deterministic read-only DeepSeek V4.1 Flash intake brief for evaluating the 5 Readiness Gates
+ * across any input channel (local repo/docs, Obsidian/Drive/Notion exports, or ChatGPT Space mirrors).
+ */
+export declare function renderReadinessBrief(report: WorkspaceReadinessReport, options?: {
+    gptSpaceRoot?: string;
+}): string;
+/**
+ * Backwards-compatible wrapper rendering a readiness brief for a ChatGPT Space report.
  */
 export declare function renderSpaceReadinessBrief(report: SpaceReadinessReport, gptSpaceRoot?: string): string;

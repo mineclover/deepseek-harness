@@ -141,7 +141,40 @@ test('inspectAllSpaces classifies all readiness stages and counts open issues ac
     ])
     const parsedBrief = JSON.parse(cliBrief.stdout)
     assert.equal(parsedBrief.briefPath, outBrief)
-    assert.match(await readFile(outBrief, 'utf8'), /Space -> Orchestration Readiness Intake \(`alpha`\)/)
+    assert.match(await readFile(outBrief, 'utf8'), /Orchestration Readiness Intake \(`alpha`\)/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('readiness --root works source-agnostically with local repos and external docs without ChatGPT Space', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'deepseek-generic-readiness-'))
+  try {
+    const repo = join(root, 'scene-app')
+    const externalSpec = join(root, 'obsidian-plan.md')
+    await mkdir(join(repo, '.git'), { recursive: true })
+    await writeFile(join(repo, 'package.json'), '{"name":"scene-app"}\n')
+    await writeFile(join(repo, 'TODO.md'), '- [ ] Build canvas shell\n- [ ] Add tests\n')
+    await writeFile(externalSpec, '# Plan\nExternal spec from Obsidian/Drive/Notion.\n')
+
+    const dry = await exec(process.execPath, [
+      dsdScript,
+      'readiness',
+      '--root',
+      repo,
+      '--source',
+      externalSpec,
+      '--dry-run',
+    ])
+    const parsed = JSON.parse(dry.stdout)
+    assert.equal(parsed.id, 'scene-app')
+    assert.equal(parsed.channel, 'external-docs')
+    assert.equal(parsed.stage, 'needs_intake')
+    assert.equal(parsed.gates.g1SourceAndTargetPinned, 'pass')
+    assert.equal(parsed.issues.openItems, 2)
+    assert.match(parsed.brief, /External Input Sources/)
+    assert.match(parsed.brief, /obsidian-plan\.md/)
+    assert.match(parsed.brief, /NEEDS_MORE_PLANNING/)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

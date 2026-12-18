@@ -10,31 +10,24 @@ Current routing registry for Track 4 domain projects and reusable File-as-Queue 
 | Track 2 | `@writing-workspace/acp-file-queue` | `writing-workspace/packages/acp-file-queue` | `node src/cli.ts <cmd> --root <dir>` (`acp-queue`) |
 | Track 3 | `deepseek-orchestration` ACP Hub | `deepseek-orchestration/hub` | `node hub/server.mjs` + `dsd.mjs dispatch --mode acp` |
 
-## 2. ChatGPT Space Catalog & Active Domain Projects (Track 4)
+## 2. Intake Channels & Active Domain Projects (Track 4)
 
-The unified ChatGPT Space mirror registry lives under `~/workflow/gpt_space`:
-
-- `~/workflow/gpt_space/CATALOG.md` — 26 BLAKE3-verified Space mirrors mapped to local `Linked Repo` paths (synced via `chatgpt-space-access` / `space:mirror`).
-- `~/workflow/gpt_space/projects/README.md` — Space-to-local project and `ISSUES.md` map.
-- `~/workflow/gpt_space/projects/WORK-ORDER.md` — Priority order, open checklists, and prerequisites across mapped Space projects.
-- `~/workflow/gpt_space/projects/ORCHESTRATOR-HANDOFF.md` — Active cross-Space handoff notes and mirror sync recipes.
-
-Inspect all cataloged Spaces with 0 tokens before choosing a candidate for orchestration:
+The 5-Gate Readiness check (`dsd.mjs readiness`) is **source-agnostic**. ChatGPT Space is one intake channel alongside local repo docs, Obsidian Vaults, Google Drive, and Notion:
 
 ```sh
-# 0-token readiness matrix across all cataloged ChatGPT Spaces
-node <deepseek-delegate>/scripts/dsd.mjs space-readiness --all
+# Any local repository (+ optional external plan docs from Obsidian, Drive, Notion, etc.)
+node <deepseek-delegate>/scripts/dsd.mjs readiness --root <repo> [--source <doc1,doc2>] --dry-run
+node <deepseek-delegate>/scripts/dsd.mjs readiness --root <repo> [--source <doc1,doc2>] --run --target neon -o /tmp/<id>-readiness.md
 
-# Inspect one Space and generate a read-only 5-Gate Readiness Intake brief
-node <deepseek-delegate>/scripts/dsd.mjs space-readiness --space <alias> --dry-run
-
-# Run read-only DeepSeek V4.1 Flash readiness intake and pack directly for AGY (Neon/Astra)
-node <deepseek-delegate>/scripts/dsd.mjs space-readiness \
-  --space <alias> \
-  --run \
-  --target neon \
-  --output /tmp/<alias>-readiness-handoff.md
+# ChatGPT Space intake adapter (reads ~/workflow/gpt_space/CATALOG.md)
+node <deepseek-delegate>/scripts/dsd.mjs readiness --all-spaces
+node <deepseek-delegate>/scripts/dsd.mjs readiness --space <alias> --run --target neon -o /tmp/<alias>-readiness.md
 ```
+
+Optional ChatGPT Space mirror registry (`~/workflow/gpt_space`, synced via `chatgpt-space-access` / `space:mirror`):
+
+- `~/workflow/gpt_space/CATALOG.md` — BLAKE3-verified Space mirrors mapped to local `Linked Repo` paths.
+- `~/workflow/gpt_space/projects/{README.md,WORK-ORDER.md,ORCHESTRATOR-HANDOFF.md}` — Space-sourced project index and work order.
 
 Key tracked workspaces:
 
@@ -76,7 +69,7 @@ node <deepseek-delegate>/scripts/dsd.mjs pack-plans \
 
 ## 4. Onboarding Checklist for a New Track 4 Repository
 
-Run these steps only after a domain repository clears all **5 Readiness Gates** (`READY_FOR_BLUEPRINT` via `dsd.mjs space-readiness` + AGY confirmation):
+Run these steps only after a domain repository clears all **5 Readiness Gates** (`READY_FOR_BLUEPRINT` via `dsd.mjs readiness` + AGY confirmation):
 
 1. `node <acp-file-queue>/src/cli.ts init --root <repo> --project "<name>" --prefix "<PREFIX>"`
 2. Author `worker_handoff/blueprint.json` with disjoint `exclusiveWritePaths`, `protectedDirectories`, `stagingDirectories`, and `verifyRules`.

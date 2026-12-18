@@ -20,7 +20,7 @@ Route work across the four-role operating model and five pipeline tracks without
 
 | Track | Owns | Primary skill / package | When to route here |
 | --- | --- | --- | --- |
-| **Track 1** | Headless DeepSeek Flash execution, auto-retry, `--kind intake`, `space-readiness`, `pack`, `pack-plans`, `lane-tick`, `dispatch`, quota check | [deepseek-delegate](../deepseek-delegate/SKILL.md) | Scoped tasks, Space readiness intake, parallel batches, 1-tick lane execution, AGY packet packing, or approved dispatch propagation. |
+| **Track 1** | Headless DeepSeek Flash execution, auto-retry, `--kind intake`, `readiness`, `pack`, `pack-plans`, `lane-tick`, `dispatch`, quota check | [deepseek-delegate](../deepseek-delegate/SKILL.md) | Scoped tasks, source-agnostic readiness intake, parallel batches, 1-tick lane execution, AGY packet packing, or approved dispatch propagation. |
 | **Track 2** | File-as-Queue SSOT x ACP v3 (`blueprint.json`, `PAUSE`, OS `wx` locks, `auto-next`, `planning_gate`, 3-role ACP Policy Gate, `emit-shim`) | `gemini-tasks-worker-handoff` / `@writing-workspace/acp-file-queue` | Onboarding a repo onto a queue, linting/issuing blueprints, running 3-role Push ACP worker pools (`--agent deepseek`), or auditing/approving queue state. |
 | **Track 3** | Live ACP session supervision & multi-client dispatch (`deepseek`, `opencode`, `codex`) | `deepseek-orchestration` ACP Hub | Running live ACP Hub (`127.0.0.1:4319`) and dispatching approved `dsd-dispatch-spec/v1` payloads via `--mode acp`. |
 | **Track 4** | Domain repositories & active initiatives | [track-map.md](references/track-map.md) | Locating project roots (`divination-knowledge-md-meta`, `filebridge`, `scene-platform`, `pipe-builder`, `fishbone` in ChatGPT Space) before running Track 1 or Track 2. |
@@ -41,25 +41,25 @@ Skip stages that are not needed:
 | File-as-Queue 1-tick autonomous run | DeepSeek (Track 1↔2) | `dsd.mjs lane-tick --root <queue-root> [--lane LANE_AUTO_CONTENT.md]` (checks `PAUSE` first with 0 tokens). |
 | File-as-Queue 3-role Push ACP pool | DeepSeek / Gemini / OpenCode (Track 2) | `acp-queue probe --root <queue-root> --agent deepseek` then `acp-queue run --role maker\|reviewer\|planner --root <queue-root> --agent deepseek`. |
 | Fail-Closed `planning_gate` approval | Planner -> Astra/Neon -> User -> Host | `dsd.mjs pack-plans --root <queue-root> --target astra -o <plan-packet.md>` -> human submits to AGY -> run emitted `approve-plan` command after approval. |
-| Space -> Orchestration readiness check | DeepSeek (0-token matrix + read-only intake) -> Neon/Astra -> User | `dsd.mjs space-readiness --all` then `dsd.mjs space-readiness --space <alias> --run -o <handoff.md>` -> AGY review -> `acp-queue init/issue`. |
+| Pre-orchestration readiness check (any source channel) | DeepSeek (0-token check + read-only intake) -> Neon/Astra -> User | `dsd.mjs readiness --root <repo> [--source <docs>] --run -o <handoff.md>` (or `--space <alias>` for ChatGPT Space) -> AGY review -> `acp-queue init/issue`. |
 
-## 4. ChatGPT Space -> Orchestration Readiness Protocol
+## 4. Universal Orchestration Readiness Protocol (Source-Agnostic)
 
-Do not onboard a ChatGPT Space project onto File-as-Queue automation until its implementation plan clears all **5 Readiness Gates**:
+All intake channels — **local repo docs, Obsidian Vault, Google Drive, Notion, ad-hoc briefs, and ChatGPT Space mirrors** — are treated equally as input channels feeding into the same **5 Readiness Gates**. Do not onboard a workspace onto File-as-Queue automation until its implementation plan clears all 5 gates:
 
 | Gate | Requirement | When not met |
 | --- | --- | --- |
-| **G1 — Source & Target Pinned** | `space:mirror status <alias>` passes (0-drift BLAKE3 mirror) and linked local Git repo exists. | Run `space:mirror pull <alias>` and/or initialize the linked repo. |
-| **G2 — Open Decisions Separated** | Undecided scope (`Neon`/`User`) or architecture (`Astra`) choices are resolved or isolated in `planning_gate` nodes. | Run `dsd.mjs space-readiness --space <alias> --run -o handoff.md` and submit to AGY. |
+| **G1 — Source & Target Pinned** | Authoritative input docs (or synced external mirror) and the target local Git repo agree on baseline state. | Pin or sync the input source (e.g. `space:mirror pull` if coming from ChatGPT Space) and initialize the target repo. |
+| **G2 — Open Decisions Separated** | Undecided scope (`Neon`/`User`) or architecture (`Astra`) choices are resolved or isolated in `planning_gate` nodes. | Run `dsd.mjs readiness --root <repo> [--source <paths> \| --space <alias>] --run -o handoff.md` and submit to AGY. |
 | **G3 — Atomic Disjoint Packets** | Ready work splits into `CTX-*` packets with explicit `dependsOn` and zero overlapping `exclusiveWritePaths`. | Refine packet decomposition with Neon/Astra before issuing `blueprint.json`. |
 | **G4 — Mechanical Verification** | Every packet defines deterministic non-interactive verification commands (`verifyRules`). | Define exact `test`/`typecheck`/`lint` checks before worker execution. |
 | **G5 — Protected & Env Boundaries** | `protectedDirectories` vs `stagingDirectories` are split; external accounts/VMs/hosts stay out of autonomous local lanes. | Isolate privileged/external tests behind manual gates. |
 
-Standard 4-step transition from `gpt_space` into Track 2 execution:
+Standard 4-step transition from **any** planning channel into Track 2 execution:
 
-1. **Sync mirror (0-LLM):** `pnpm --dir ~/workflow/chatgpt-hub space:mirror pull <alias> --backend app-server`
-2. **Pre-check & Readiness Intake:** `dsd.mjs space-readiness --all` (0-token matrix) -> `dsd.mjs space-readiness --space <alias> --run --target neon -o /tmp/<alias>-readiness.md` (read-only DeepSeek V4.1 Flash intake; never mutates repo or mirror).
-3. **Confirm decisions in AGY:** Human submits `/tmp/<alias>-readiness.md` to Neon/Astra to finalize open decisions and packet boundaries (`READY_FOR_BLUEPRINT` verdict).
+1. **Pin input source (optional sync):** Ensure the plan source is readable locally (local repo docs, Obsidian/Drive/Notion export, or `space:mirror pull <alias>` when sourced from ChatGPT Space).
+2. **Pre-check & Readiness Intake:** Run `dsd.mjs readiness --root <repo> [--source <paths>] --run --target neon -o /tmp/<id>-readiness.md` (or `--space <alias>` for a ChatGPT Space project; strictly read-only).
+3. **Confirm decisions in AGY:** Human submits `/tmp/<id>-readiness.md` to Neon/Astra to finalize open decisions and packet boundaries (`READY_FOR_BLUEPRINT` verdict).
 4. **Issue & execute queue:** Run `acp-queue init` -> `blueprint.json` -> `lint` -> `issue` -> `emit-shim` -> `probe --agent deepseek`, then run `dsd.mjs lane-tick` or `acp-queue run --role maker --agent deepseek`.
 
 ## 5. Operational invariants

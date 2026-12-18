@@ -10,7 +10,7 @@ import { reportHeadless } from './headless-reports.mjs';
 import { ALL_PROVIDER_KEY_ENVS, DEFAULT_AMR_LINK_BASE_URL, PROVIDERS, buildHeadlessPatchYaml, buildHomePatchYaml, defaultStateRoot, isErrnoException, isProcessMatching, isProviderId, resolveCredentialValue, resolveDshHome, resolveProviderSpec, safeBaseEnv, } from './platform.mjs';
 import { buildHandoffPacket, collectBatchEntries, collectProposedPlanEntries, collectTaskEntries, inspectLaneTick, materializeBatchDispatch, parseDispatchSpecText, propagateToAcpHub, writeHandoffPacket, } from './relay.mjs';
 import { buildRetryContinuationBrief, classifyRetryDecision, parseRetryPolicy, retryBackoffMs, } from './retry.mjs';
-import { defaultGptSpaceRoot, findSpaceCatalogEntry, inspectAllSpaces, inspectSpaceReadiness, renderSpaceReadinessBrief, renderSpaceReadinessMatrix, } from './space-readiness.mjs';
+import { defaultGptSpaceRoot, findSpaceCatalogEntry, inspectAllSpaces, inspectSpaceReadiness, inspectWorkspaceReadiness, renderReadinessBrief, renderSpaceReadinessMatrix, } from './space-readiness.mjs';
 const runner = fileURLToPath(new URL('./run-headless.mjs', import.meta.url));
 const kinds = ['implement', 'review', 'diagnose', 'intake', 'commit'];
 const readOnlyKinds = ['review', 'diagnose', 'intake'];
@@ -25,7 +25,7 @@ const usage = `Usage: node dsd.mjs [-P PROJECT] COMMAND [NAME] [options]
   pack (--batch ID | --tasks A,B) [--target neon|astra|user] [--title TEXT] [--output FILE] [--json]
   pack-plans --root DIR [--handoff-dir DIR] [--plan PLAN_ID] [--target astra|neon|user] [--title TEXT] [--output FILE] [--json]
   lane-tick --root DIR [--lane FILE] [--handoff-dir DIR] [--provider amr-link|opencode-go] [--model MODEL] [--timeout SECONDS] [--max-retries N] [--retry-delay SECONDS] [--dry-run]
-  space-readiness (--all | --space ALIAS) [--gpt-space-root DIR] [--handoff-dir DIR] [--run] [--target neon|astra|user] [--output FILE] [--dry-run] [--json]
+  readiness (--root DIR [--source A,B] | --space ALIAS | --all-spaces) [--handoff-dir DIR] [--gpt-space-root DIR] [--run] [--target neon|astra|user] [--output FILE] [--dry-run] [--json]
   dispatch SPEC_FILE [--mode batch|acp] [--out-dir DIR] [--execute] [--dry-run] [--hub-url URL] [--token-file FILE]
   batch MANIFEST [--dry-run]
   batch-status ID`;
@@ -513,8 +513,10 @@ async function main() {
             lane: { type: 'string' },
             'handoff-dir': { type: 'string' },
             plan: { type: 'string' },
+            source: { type: 'string' },
             space: { type: 'string' },
             'gpt-space-root': { type: 'string' },
+            'all-spaces': { type: 'boolean', default: false },
             all: { type: 'boolean', default: false },
             run: { type: 'boolean', default: false },
             target: { type: 'string' },
@@ -534,30 +536,38 @@ async function main() {
     if (values.help)
         return console.log(usage);
     if (!command
-        || !['new', 'run', 'status', 'result', 'followup', 'cancel', 'usage', 'pack', 'pack-plans', 'lane-tick', 'space-readiness', 'dispatch', 'batch', 'batch-status'].includes(command)
-        || extra.length || (!name && !['status', 'usage', 'pack', 'pack-plans', 'lane-tick', 'space-readiness'].includes(command))
-        || (name && ['usage', 'pack', 'pack-plans', 'lane-tick', 'space-readiness'].includes(command))
-        || (values['dry-run'] && !['batch', 'dispatch', 'lane-tick', 'space-readiness'].includes(command))) {
+        || !['new', 'run', 'status', 'result', 'followup', 'cancel', 'usage', 'pack', 'pack-plans', 'lane-tick', 'readiness', 'space-readiness', 'dispatch', 'batch', 'batch-status'].includes(command)
+        || extra.length || (!name && !['status', 'usage', 'pack', 'pack-plans', 'lane-tick', 'readiness', 'space-readiness'].includes(command))
+        || (name && ['usage', 'pack', 'pack-plans', 'lane-tick', 'readiness', 'space-readiness'].includes(command))
+        || (values['dry-run'] && !['batch', 'dispatch', 'lane-tick', 'readiness', 'space-readiness'].includes(command))) {
         throw new Error(usage);
     }
     if (command === 'usage')
         return checkUsage();
-    if (command === 'space-readiness') {
+    if (command === 'readiness' || command === 'space-readiness') {
         const gptSpaceRoot = values['gpt-space-root']?.trim() || defaultGptSpaceRoot();
         const handoffDir = values['handoff-dir']?.trim() || 'worker_handoff';
-        if (values.all && values.space) {
-            throw new Error('Specify either --all or --space ALIAS, not both');
+        const allSpaces = Boolean(values['all-spaces'] || values.all);
+        const spaceArg = values.space?.trim();
+        const rootArg = values.root?.trim();
+        const selectedModes = [allSpaces, Boolean(spaceArg), Boolean(rootArg)].filter(Boolean).length;
+        if (selectedModes > 1) {
+            throw new Error('Specify only one of --root DIR, --space ALIAS, or --all-spaces');
         }
-        if (!values.all && !values.space?.trim()) {
-            throw new Error('Specify --all or --space ALIAS for space-readiness');
+        if (selectedModes === 0) {
+            throw new Error('Specify --root DIR [--source A,B], --space ALIAS, or --all-spaces');
         }
-        if (values.all) {
+        if (allSpaces) {
             const reports = await inspectAllSpaces(gptSpaceRoot, handoffDir);
             return console.log(values.json ? JSON.stringify(reports, null, 2) : renderSpaceReadinessMatrix(reports));
         }
-        const entry = await findSpaceCatalogEntry(values.space.trim(), gptSpaceRoot);
-        const report = await inspectSpaceReadiness(entry, gptSpaceRoot, handoffDir);
-        const briefText = renderSpaceReadinessBrief(report, gptSpaceRoot);
+        const sources = values.source?.trim()
+            ? values.source.split(',').map(item => item.trim()).filter(Boolean)
+            : [];
+        const report = spaceArg
+            ? await inspectSpaceReadiness(await findSpaceCatalogEntry(spaceArg, gptSpaceRoot), gptSpaceRoot, handoffDir)
+            : await inspectWorkspaceReadiness({ root: rootArg, sources, handoffDirName: handoffDir });
+        const briefText = renderReadinessBrief(report, { gptSpaceRoot });
         if (!values.run) {
             if (values.output) {
                 const outPath = values.output;
@@ -567,15 +577,15 @@ async function main() {
             }
             return console.log(JSON.stringify(values['dry-run'] ? { ...report, brief: briefText } : report, null, 2));
         }
-        if (!report.mirror.exists) {
-            throw new Error(`Space mirror missing at ${report.mirror.indexPath}. Run: pnpm --dir ~/workflow/chatgpt-hub space:mirror pull ${report.alias}`);
+        if (report.space && !report.space.exists) {
+            throw new Error(`Space mirror missing at ${report.space.indexPath}. Run: pnpm --dir ~/workflow/chatgpt-hub space:mirror pull ${report.space.alias}`);
         }
         if (!report.repo.path || !report.repo.exists || !report.repo.isGitRepo) {
-            throw new Error(`Linked Git repository required before --run (repo=${report.repo.path ?? '(none)'}, isGitRepo=${String(report.repo.isGitRepo)})`);
+            throw new Error(`Target Git repository required before --run (repo=${report.repo.path ?? '(none)'}, isGitRepo=${String(report.repo.isGitRepo)})`);
         }
         const gitRoot = await repositoryRoot(report.repo.path);
         const route = resolveProviderSpec(values.provider, values.model);
-        const slug = report.alias.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 28) || 'space';
+        const slug = report.id.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 28) || 'target';
         const taskName = `readiness-${slug}-${Date.now().toString(36)}`;
         const task = await openTask(gitRoot, taskName);
         const briefPath = await initialize(task, gitRoot, 'intake', { provider: route.id, model: route.model });
@@ -593,13 +603,14 @@ async function main() {
             const { packet, markdown } = await buildHandoffPacket({
                 ...collected,
                 target: values.target ?? 'neon',
-                title: values.title ?? `Space Readiness Handoff (${report.alias})`,
+                title: values.title ?? `Orchestration Readiness Handoff (${report.id})`,
             });
             handoffPacket = await writeHandoffPacket(values.output, packet, markdown);
         }
         console.log(JSON.stringify({
             status: outcome.receipt?.completed ? 'completed' : 'requires review',
-            alias: report.alias,
+            id: report.id,
+            channel: report.channel,
             taskName,
             repo: report.repo.path,
             attempts: outcome.attempts,

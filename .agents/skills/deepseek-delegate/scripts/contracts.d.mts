@@ -305,13 +305,18 @@ export interface SpaceCatalogEntry {
 }
 /** Deterministic pre-orchestration readiness stage for a ChatGPT Space project. */
 export type SpaceReadinessStage = 'unlinked_or_missing' | 'mirror_drift' | 'needs_intake' | 'queue_paused' | 'queue_pending_plan_approval' | 'queue_ready';
-/** Zero-token structural readiness scorecard for one Space project (`dsd.mjs space-readiness`). */
-export interface SpaceReadinessReport {
-    readonly alias: string;
-    readonly name: string;
-    readonly spaceId: string;
+/** Input channel feeding into the source-agnostic 5-Gate Readiness check. */
+export type ReadinessInputChannel = 'local' | 'chatgpt-space' | 'external-docs';
+/** Zero-token structural readiness scorecard for any workspace or input channel (`dsd.mjs readiness`). */
+export interface WorkspaceReadinessReport {
+    readonly id: string;
+    readonly title: string;
+    readonly channel: ReadinessInputChannel;
     readonly stage: SpaceReadinessStage;
-    readonly mirror: {
+    readonly sources: readonly string[];
+    readonly space?: {
+        readonly alias: string;
+        readonly spaceId: string;
         readonly dir: string;
         readonly indexPath: string;
         readonly exists: boolean;
@@ -351,6 +356,22 @@ export interface SpaceReadinessReport {
     };
     readonly nextCommand: string;
     readonly warnings: readonly string[];
+}
+/** Zero-token structural readiness scorecard for one ChatGPT Space adapter entry. */
+export interface SpaceReadinessReport extends WorkspaceReadinessReport {
+    readonly alias: string;
+    readonly name: string;
+    readonly spaceId: string;
+    readonly mirror: {
+        readonly dir: string;
+        readonly indexPath: string;
+        readonly exists: boolean;
+        readonly hasMirrorMeta: boolean;
+        readonly hasIdMap: boolean;
+        readonly pages: number;
+        readonly verified: number;
+        readonly syncedAt: string;
+    };
 }
 /** Normalized per-task record embedded inside an AGY handoff packet. */
 export interface HandoffEntry {

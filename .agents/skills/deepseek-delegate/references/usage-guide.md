@@ -170,23 +170,22 @@ node <acp-file-queue>/src/cli.ts probe --root /path/to/queue-repo --agent deepse
 node <acp-file-queue>/src/cli.ts run --role maker --root /path/to/queue-repo --agent deepseek --max-tasks 1
 ```
 
-### D. ChatGPT Space -> 오케스트레이션 착수 준비도 점검 (`space-readiness`)
+### D. 오케스트레이션 착수 준비도 점검 (`readiness` — 입력 창구 무관)
 
-`~/workflow/gpt_space/CATALOG.md`에 미러링된 프로젝트 중 어떤 프로젝트가 오케스트레이션(File-as-Queue)에 들어갈 준비가 되었는지 5대 Readiness Gate로 점검합니다:
+로컬 레포 문서, Obsidian/Drive/Notion 문서, ChatGPT Space 미러 등 어떤 경로로 계획이 들어오든 동일한 **5대 Readiness Gate**로 점검합니다 (ChatGPT Space는 여러 입력 창구 중 하나의 어댑터입니다):
 
 ```sh
-# 1. 전체 26개 Space의 미러·레포·열린 이슈·큐 상태를 0토큰으로 요약
-node <skill-dir>/scripts/dsd.mjs space-readiness --all
+# 1. 임의의 로컬 레포 (+ 선택적 외부 계획 문서) 준비도 점검 및 AGY 패킷 생성
+node <skill-dir>/scripts/dsd.mjs readiness \
+  --root /path/to/repo \
+  --source /path/to/plan.md \
+  --run --target neon --output /tmp/repo-readiness.md
 
-# 2. 특정 Space의 5대 Readiness Gate 점검 브리프 미리보기 (0토큰)
-node <skill-dir>/scripts/dsd.mjs space-readiness --space agent-orchestration --dry-run
-
-# 3. DeepSeek V4.1 Flash(read-only)로 실제 준비도 점검을 실행하고 AGY(Neon/Astra) 투입 패킷까지 자동 생성
-node <skill-dir>/scripts/dsd.mjs space-readiness \
+# 2. ChatGPT Space 창구 어댑터 사용 시 (0토큰 현황표 / 개별 Space 점검)
+node <skill-dir>/scripts/dsd.mjs readiness --all-spaces
+node <skill-dir>/scripts/dsd.mjs readiness \
   --space agent-orchestration \
-  --run \
-  --target neon \
-  --output /tmp/agent-orchestration-readiness.md
+  --run --target neon --output /tmp/agent-orchestration-readiness.md
 ```
 
 ### E. 쿼터 확인 및 프로바이더 전환

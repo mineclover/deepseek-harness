@@ -1,7 +1,13 @@
 import { access, readFile, readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
-import type { SpaceCatalogEntry, SpaceReadinessReport, SpaceReadinessStage } from './contracts.mjs'
+import type {
+  ReadinessInputChannel,
+  SpaceCatalogEntry,
+  SpaceReadinessReport,
+  SpaceReadinessStage,
+  WorkspaceReadinessReport,
+} from './contracts.mjs'
 import { isErrnoException } from './platform.mjs'
 
 /**
@@ -119,55 +125,177 @@ export async function loadSpaceCatalog(gptSpaceRoot: string = defaultGptSpaceRoo
   return parseSpaceCatalogMarkdown(content)
 }
 
-async function resolveIssuesSummary(
-  alias: string,
-  linkedRepo: string | null,
-  gptSpaceRoot: string,
-): Promise<{ path: string | null; openItems: number; doneItems: number }> {
-  const candidates = [
-    ...(linkedRepo ? [join(linkedRepo, 'ISSUES.md')] : []),
-    join(gptSpaceRoot, 'projects', alias, 'ISSUES.md'),
-    join(gptSpaceRoot, 'projects', 'issues', `${alias}.md`),
-  ]
-  for (const candidate of candidates) {
-    if (!await pathExists(candidate)) continue
-    const content = await readFile(candidate, 'utf8')
-    let openItems = 0
-    let doneItems = 0
-    let inOpenSection = false
-    let sawTableHeader = false
-    for (const line of content.split(/\r?\n/)) {
-      const heading = line.match(/^#{1,6}\s+(.+)$/)
-      if (heading) {
-        inOpenSection = /열린\s*(?:작업|항목)|open\s+(?:tasks?|items?)/i.test(heading[1])
-        sawTableHeader = false
-        continue
-      }
-      if (/^\s*-\s+\[\s\]\s+/.test(line) || /^\s*-\s+\*\*TODO\*\*/i.test(line)) {
-        openItems++
-        continue
-      }
-      if (/^\s*-\s+\[[xX]\]\s+/.test(line)) {
-        doneItems++
-        continue
-      }
-      if (inOpenSection && line.trim().startsWith('|')) {
-        const cells = parseMarkdownTableRow(line)
-        if (!cells.length) continue
-        if (cells.every(cell => /^:?-+:?$/.test(cell))) {
-          sawTableHeader = true
-          continue
-        }
-        if (sawTableHeader) openItems++
-      }
+async function inspectIssuesFile(candidate: string): Promise<{ path: string; openItems: number; doneItems: number } | null> {
+  if (!await pathExists(candidate)) return null
+  const content = await readFile(candidate, 'utf8')
+  let openItems = 0
+  let doneItems = 0
+  let inOpenSection = false
+  let sawTableHeader = false
+  for (const line of content.split(/\r?\n/)) {
+    const heading = line.match(/^#{1,6}\s+(.+)$/)
+    if (heading) {
+      inOpenSection = /열린\s*(?:작업|항목)|open\s+(?:tasks?|items?)/i.test(heading[1])
+      sawTableHeader = false
+      continue
     }
-    return { path: candidate, openItems, doneItems }
+    if (/^\s*-\s+\[\s\]\s+/.test(line) || /^\s*-\s+\*\*TODO\*\*/i.test(line)) {
+      openItems++
+      continue
+    }
+    if (/^\s*-\s+\[[xX]\]\s+/.test(line)) {
+      doneItems++
+      continue
+    }
+    if (inOpenSection && line.trim().startsWith('|')) {
+      const cells = parseMarkdownTableRow(line)
+      if (!cells.length) continue
+      if (cells.every(cell => /^:?-+:?$/.test(cell))) {
+        sawTableHeader = true
+        continue
+      }
+      if (sawTableHeader) openItems++
+    }
+  }
+  return { path: candidate, openItems, doneItems }
+}
+
+async function resolveIssuesSummary(
+  candidates: readonly string[],
+): Promise<{ path: string | null; openItems: number; doneItems: number }> {
+  for (const candidate of candidates) {
+    const found = await inspectIssuesFile(candidate)
+    if (found) return found
   }
   return { path: null, openItems: 0, doneItems: 0 }
 }
 
 /**
- * Perform a zero-token deterministic readiness check for one Space catalog entry.
+ * Perform a zero-token, source-agnostic readiness check for any local workspace plus optional external source paths.
+ */
+export async function inspectWorkspaceReadiness({
+  root,
+  id,
+  title,
+  sources = [],
+  handoffDirName = 'worker_handoff',
+  issueCandidates = [],
+}: {
+  root: string
+  id?: string
+  title?: string
+  sources?: readonly string[]
+  handoffDirName?: string
+  issueCandidates?: readonly string[]
+}): Promise<WorkspaceReadinessReport> {
+  const repoPath = resolve(root)
+  const resolvedId = id?.trim() || basename(repoPath)
+  const resolvedTitle = title?.trim() || resolvedId
+  const resolvedSources = sources.map(item => resolve(item))
+  const channel: ReadinessInputChannel = resolvedSources.length > 0 ? 'external-docs' : 'local'
+
+  const repoExists = await pathExists(repoPath)
+  const isGitRepo = repoExists ? await pathExists(join(repoPath, '.git')) : false
+  const hasPackageJson = repoExists ? await pathExists(join(repoPath, 'package.json')) : false
+  const hasAgentsMd = repoExists ? await pathExists(join(repoPath, 'AGENTS.md')) : false
+
+  const issues = await resolveIssuesSummary([
+    ...issueCandidates,
+    ...(repoExists ? [join(repoPath, 'ISSUES.md'), join(repoPath, 'TODO.md')] : []),
+  ])
+
+  const queueDir = repoExists ? join(repoPath, handoffDirName) : null
+  const hasBlueprint = queueDir ? await pathExists(join(queueDir, 'blueprint.json')) : false
+  const hasManifest = queueDir ? await pathExists(join(queueDir, 'manifest.json')) : false
+  const hasLanes = queueDir ? await pathExists(join(queueDir, 'lanes')) : false
+  const hasShim = repoExists ? await pathExists(join(repoPath, 'scripts', 'worker-handoff.mjs')) : false
+  const paused = queueDir ? await pathExists(join(queueDir, 'PAUSE')) : false
+
+  let pendingPlans: string[] = []
+  if (queueDir && await pathExists(join(queueDir, 'plans'))) {
+    const planFiles = await readdir(join(queueDir, 'plans')).catch((error: unknown) => {
+      if (isErrnoException(error) && error.code === 'ENOENT') return [] as string[]
+      throw error
+    })
+    pendingPlans = planFiles
+      .filter(file => file.endsWith('.proposed.json'))
+      .map(file => basename(file, '.proposed.json'))
+      .sort()
+  }
+
+  const warnings: string[] = []
+  const missingSources: string[] = []
+  for (const sourcePath of resolvedSources) {
+    if (!await pathExists(sourcePath)) {
+      missingSources.push(sourcePath)
+      warnings.push(`Input source path not found on disk: ${sourcePath}`)
+    }
+  }
+  if (!repoExists) warnings.push(`Target workspace missing on disk: ${repoPath}`)
+  if (repoExists && !isGitRepo) warnings.push(`Target workspace ${repoPath} is not a Git repository yet (git init required before headless runs)`)
+  if (paused) warnings.push(`Queue is paused via ${join(queueDir!, 'PAUSE')}`)
+  if (pendingPlans.length) warnings.push(`Fail-Closed pending plans awaiting AGY/User approval: ${pendingPlans.join(', ')}`)
+
+  let stage: SpaceReadinessStage
+  let nextCommand: string
+  if (!repoExists || missingSources.length > 0) {
+    stage = 'unlinked_or_missing'
+    nextCommand = `Verify workspace (${repoPath}) and input sources exist before running readiness`
+  } else if (paused) {
+    stage = 'queue_paused'
+    nextCommand = `Inspect ${join(queueDir!, 'PAUSE')} before resuming ${resolvedId}`
+  } else if (pendingPlans.length > 0) {
+    stage = 'queue_pending_plan_approval'
+    nextCommand = `node ~/.gemini/config/skills/deepseek-delegate/scripts/dsd.mjs pack-plans --root ${repoPath} --target astra`
+  } else if (hasBlueprint && hasManifest && hasLanes) {
+    stage = 'queue_ready'
+    nextCommand = `node ~/.gemini/config/skills/deepseek-delegate/scripts/dsd.mjs lane-tick --root ${repoPath} --lane LANE_AUTO_CONTENT.md`
+  } else {
+    stage = 'needs_intake'
+    const sourceFlag = resolvedSources.length ? ` --source ${resolvedSources.join(',')}` : ''
+    nextCommand = isGitRepo
+      ? `node ~/.gemini/config/skills/deepseek-delegate/scripts/dsd.mjs readiness --root ${repoPath}${sourceFlag} --run`
+      : `git -C ${repoPath} init && node ~/.gemini/config/skills/deepseek-delegate/scripts/dsd.mjs readiness --root ${repoPath}${sourceFlag} --dry-run`
+  }
+
+  const queueInitialized = hasBlueprint && hasManifest && hasLanes
+  return {
+    id: resolvedId,
+    title: resolvedTitle,
+    channel,
+    stage,
+    sources: resolvedSources,
+    repo: {
+      path: repoPath,
+      exists: repoExists,
+      isGitRepo,
+      hasPackageJson,
+      hasAgentsMd,
+    },
+    issues,
+    queue: {
+      handoffDir: queueDir && (hasBlueprint || hasManifest || hasLanes || paused || pendingPlans.length > 0) ? queueDir : null,
+      hasBlueprint,
+      hasManifest,
+      hasLanes,
+      hasShim,
+      paused,
+      pendingPlans,
+    },
+    gates: {
+      g1SourceAndTargetPinned: repoExists && missingSources.length === 0 ? 'pass' : 'fail',
+      g2OpenDecisionsCheck: pendingPlans.length > 0 ? 'blocked_by_plan' : queueInitialized ? 'clear' : 'pending_intake',
+      g3AtomicPacketsCheck: queueInitialized ? 'ready' : 'pending_intake',
+      g4VerifyRulesCheck: queueInitialized ? 'ready' : 'pending_intake',
+      g5BoundaryCheck: queueInitialized ? 'ready' : 'pending_intake',
+    },
+    nextCommand,
+    warnings,
+  }
+}
+
+/**
+ * Perform a zero-token deterministic readiness check for one ChatGPT Space input-channel entry.
  */
 export async function inspectSpaceReadiness(
   entry: SpaceCatalogEntry,
@@ -188,7 +316,11 @@ export async function inspectSpaceReadiness(
   const hasPackageJson = repoPath && repoExists ? await pathExists(join(repoPath, 'package.json')) : false
   const hasAgentsMd = repoPath && repoExists ? await pathExists(join(repoPath, 'AGENTS.md')) : false
 
-  const issues = await resolveIssuesSummary(entry.alias, repoPath, gptSpaceRoot)
+  const issues = await resolveIssuesSummary([
+    ...(repoPath ? [join(repoPath, 'ISSUES.md')] : []),
+    join(gptSpaceRoot, 'projects', entry.alias, 'ISSUES.md'),
+    join(gptSpaceRoot, 'projects', 'issues', `${entry.alias}.md`),
+  ])
 
   const queueDir = repoPath && repoExists ? join(repoPath, handoffDirName) : null
   const hasBlueprint = queueDir ? await pathExists(join(queueDir, 'blueprint.json')) : false
@@ -240,36 +372,33 @@ export async function inspectSpaceReadiness(
   } else {
     stage = 'needs_intake'
     nextCommand = isGitRepo
-      ? `node ~/.gemini/config/skills/deepseek-delegate/scripts/dsd.mjs space-readiness --space ${entry.alias} --run`
-      : `git -C ${repoPath} init && node ~/.gemini/config/skills/deepseek-delegate/scripts/dsd.mjs space-readiness --space ${entry.alias} --dry-run`
+      ? `node ~/.gemini/config/skills/deepseek-delegate/scripts/dsd.mjs readiness --space ${entry.alias} --run`
+      : `git -C ${repoPath} init && node ~/.gemini/config/skills/deepseek-delegate/scripts/dsd.mjs readiness --space ${entry.alias} --dry-run`
   }
 
   const queueInitialized = hasBlueprint && hasManifest && hasLanes
-  const gates = {
-    g1SourceAndTargetPinned: (mirrorHealthy && repoExists ? 'pass' : 'fail') as 'pass' | 'fail',
-    g2OpenDecisionsCheck: (
-      pendingPlans.length > 0 ? 'blocked_by_plan' : queueInitialized ? 'clear' : 'pending_intake'
-    ) as 'pending_intake' | 'blocked_by_plan' | 'clear',
-    g3AtomicPacketsCheck: (queueInitialized ? 'ready' : 'pending_intake') as 'pending_intake' | 'ready',
-    g4VerifyRulesCheck: (queueInitialized ? 'ready' : 'pending_intake') as 'pending_intake' | 'ready',
-    g5BoundaryCheck: (queueInitialized ? 'ready' : 'pending_intake') as 'pending_intake' | 'ready',
+  const mirror = {
+    dir: mirrorDir,
+    indexPath,
+    exists: mirrorExists,
+    hasMirrorMeta,
+    hasIdMap,
+    pages: entry.pages,
+    verified: entry.verified,
+    syncedAt: entry.syncedAt,
   }
 
   return {
+    id: entry.alias,
+    title: entry.name,
+    channel: 'chatgpt-space',
     alias: entry.alias,
     name: entry.name,
     spaceId: entry.spaceId,
     stage,
-    mirror: {
-      dir: mirrorDir,
-      indexPath,
-      exists: mirrorExists,
-      hasMirrorMeta,
-      hasIdMap,
-      pages: entry.pages,
-      verified: entry.verified,
-      syncedAt: entry.syncedAt,
-    },
+    sources: [indexPath],
+    space: { alias: entry.alias, spaceId: entry.spaceId, ...mirror },
+    mirror,
     repo: {
       path: repoPath,
       exists: repoExists,
@@ -287,7 +416,13 @@ export async function inspectSpaceReadiness(
       paused,
       pendingPlans,
     },
-    gates,
+    gates: {
+      g1SourceAndTargetPinned: mirrorHealthy && repoExists ? 'pass' : 'fail',
+      g2OpenDecisionsCheck: pendingPlans.length > 0 ? 'blocked_by_plan' : queueInitialized ? 'clear' : 'pending_intake',
+      g3AtomicPacketsCheck: queueInitialized ? 'ready' : 'pending_intake',
+      g4VerifyRulesCheck: queueInitialized ? 'ready' : 'pending_intake',
+      g5BoundaryCheck: queueInitialized ? 'ready' : 'pending_intake',
+    },
     nextCommand,
     warnings,
   }
@@ -364,39 +499,45 @@ export function renderSpaceReadinessMatrix(reports: readonly SpaceReadinessRepor
 }
 
 /**
- * Render a deterministic read-only DeepSeek V4.1 Flash intake brief for evaluating the 5 Readiness Gates.
+ * Render a deterministic read-only DeepSeek V4.1 Flash intake brief for evaluating the 5 Readiness Gates
+ * across any input channel (local repo/docs, Obsidian/Drive/Notion exports, or ChatGPT Space mirrors).
  */
-export function renderSpaceReadinessBrief(
-  report: SpaceReadinessReport,
-  gptSpaceRoot: string = defaultGptSpaceRoot(),
+export function renderReadinessBrief(
+  report: WorkspaceReadinessReport,
+  options: { gptSpaceRoot?: string } = {},
 ): string {
-  const workOrderPath = join(gptSpaceRoot, 'projects', 'WORK-ORDER.md')
-  const handoffPath = join(gptSpaceRoot, 'projects', 'ORCHESTRATOR-HANDOFF.md')
+  const isSpace = report.channel === 'chatgpt-space' && Boolean(report.space)
+  const gptSpaceRoot = options.gptSpaceRoot ?? defaultGptSpaceRoot()
   const lines = [
-    `# Space -> Orchestration Readiness Intake (\`${report.alias}\`)`,
+    `# Orchestration Readiness Intake (\`${report.id}\`)`,
     '',
     '## Role & Guardrails (Read-Only)',
     '- Role: **DeepSeek V4.1 Flash** (Information processing & readiness intake).',
-    '- You are strictly **read-only**: do NOT edit any files in the linked repository or the ChatGPT Space mirror (`INDEX.md`, `id-map.json`, `pages/`, `view/`).',
+    '- You are strictly **read-only**: do NOT edit any files in the target repository or any external intake source (local docs, Obsidian/Drive/Notion exports, or ChatGPT Space mirrors).',
     '- Do NOT finalize user intent, product goals, or system architecture unilaterally. Surface missing decisions cleanly for **Gemini 4 Neon**, **Astra**, and the **User**.',
     '',
     '## Authoritative Inputs to Inspect',
-    `- **Space Alias / Name:** \`${report.alias}\` — ${report.name}`,
-    `- **Space ID:** \`${report.spaceId}\``,
-    `- **Read-Only Space Mirror Index:** \`${report.mirror.indexPath}\` (${report.mirror.verified}/${report.mirror.pages} verified, synced \`${report.mirror.syncedAt}\`)`,
-    `- **Read-Only Space Mirror Directory:** \`${report.mirror.dir}\``,
-    `- **Linked Local Repository:** \`${report.repo.path ?? '(none)'}\` (git=${String(report.repo.isGitRepo)}, package.json=${String(report.repo.hasPackageJson)}, AGENTS.md=${String(report.repo.hasAgentsMd)})`,
-    ...(report.issues.path ? [`- **Mapped Issues File:** \`${report.issues.path}\` (open=${report.issues.openItems}, done=${report.issues.doneItems})`] : []),
-    `- **Global Work Order (if relevant):** \`${workOrderPath}\``,
-    `- **Global Orchestrator Handoff (if relevant):** \`${handoffPath}\``,
+    `- **Target ID / Title:** \`${report.id}\` — ${report.title}`,
+    `- **Input Channel:** \`${report.channel}\``,
+    `- **Target Local Workspace:** \`${report.repo.path ?? '(none)'}\` (git=${String(report.repo.isGitRepo)}, package.json=${String(report.repo.hasPackageJson)}, AGENTS.md=${String(report.repo.hasAgentsMd)})`,
+    ...(isSpace && report.space
+      ? [
+        `- **ChatGPT Space Mirror Index (read-only intake source):** \`${report.space.indexPath}\` (${report.space.verified}/${report.space.pages} verified, synced \`${report.space.syncedAt}\`)`,
+        `- **ChatGPT Space Mirror Directory:** \`${report.space.dir}\``,
+        `- **Space Work Order / Handoff (if relevant):** \`${join(gptSpaceRoot, 'projects', 'WORK-ORDER.md')}\`, \`${join(gptSpaceRoot, 'projects', 'ORCHESTRATOR-HANDOFF.md')}\``,
+      ]
+      : report.sources.length
+        ? ['- **External Input Sources (read-only):**', ...report.sources.map(src => `  - \`${src}\``)]
+        : ['- **Input Sources:** Local repository docs (`README.md`, `AGENTS.md`, `docs/`, `specs/`, `ISSUES.md`, etc.)']),
+    ...(report.issues.path ? [`- **Mapped Issues / TODO File:** \`${report.issues.path}\` (open=${report.issues.openItems}, done=${report.issues.doneItems})`] : []),
     '',
     '## Required Evaluation: 5 Orchestration Readiness Gates',
-    'Inspect the Space mirror `INDEX.md` + key design/TODO pages + the linked repository, and score each gate (`PASS`, `PARTIAL`, or `FAIL`) with file path citations:',
+    'Inspect the input sources and the target repository, and score each gate (`PASS`, `PARTIAL`, or `FAIL`) with concrete file path citations:',
     '',
-    '1. **G1 — Source & Target Pinned**: Are the authoritative Space pages, current implementation baseline in the linked repo, and baseline revision clearly pinned with no conflicting specs?',
+    '1. **G1 — Source & Target Pinned**: Are the authoritative plan/spec documents, current implementation baseline in the target repo, and revision/status clearly pinned with no conflicting specs?',
     '2. **G2 — Open Decisions Separated**: Which product/scope decisions (`Neon`/`User`) or architectural/interface decisions (`Astra`) remain undecided? Which items must stay behind a Fail-Closed `planning_gate`?',
     '3. **G3 — Atomic Disjoint Packets**: Can ready work be decomposed into independent `CTX-*` packets with explicit `dependsOn` and zero overlapping `exclusiveWritePaths`?',
-    '4. **G4 — Mechanical Verification (`verifyRules`)**: What exact non-interactive commands (`test`, `typecheck`, `lint`, `build`, schema checks) prove each packet passed?',
+    '4. **G4 — Mechanical Verification (`verifyRules`)**: What exact non-interactive commands (`test`, `typecheck`, `lint`, `build`, schema checks) verify each packet passed?',
     '5. **G5 — Protected / Staging / Environment Boundaries**: Which paths belong in `protectedDirectories` vs `stagingDirectories`? Which tasks require external hosts, accounts, Windows VMs, or secrets and must be isolated from autonomous local lanes?',
     '',
     '## Required Output Format',
@@ -404,11 +545,21 @@ export function renderSpaceReadinessBrief(
     '2. **Verdict**: Choose strictly one of:',
     '   - `READY_FOR_BLUEPRINT` (all 5 gates PASS; ready for `acp-queue init` + `blueprint.json`)',
     '   - `NEEDS_AGY_DECISION` (core plan exists, but specific Neon/Astra/User decisions are needed first)',
-    '   - `STAY_IN_SPACE_POLISHING` (concept/spec still incomplete; keep polishing in ChatGPT Space)',
-    '3. **Open Decisions for AGY (Neon / Astra / User)**: Numbered list with Owner, Options, Trade-offs, and Cited Page/File Paths.',
+    '   - `NEEDS_MORE_PLANNING` (concept/spec still incomplete; continue refining in the source channel before orchestration)',
+    '3. **Open Decisions for AGY (Neon / Astra / User)**: Numbered list with Owner, Options, Trade-offs, and Cited Paths.',
     '4. **Candidate `blueprint.json` Packet Draft Table**: `contextId`, `nodeKind` (`execution` | `planning_gate`), `dependsOn`, `exclusiveWritePaths`, `verificationCommands`, `budget.tier` (`small` | `medium`), and `blockedByExternalEnv` (yes/no).',
     '5. **Recommended Next Command**: Exact next step (`pack --target neon|astra` or `acp-queue init`).',
     '',
   ]
   return lines.join('\n')
+}
+
+/**
+ * Backwards-compatible wrapper rendering a readiness brief for a ChatGPT Space report.
+ */
+export function renderSpaceReadinessBrief(
+  report: SpaceReadinessReport,
+  gptSpaceRoot: string = defaultGptSpaceRoot(),
+): string {
+  return renderReadinessBrief(report, { gptSpaceRoot })
 }
