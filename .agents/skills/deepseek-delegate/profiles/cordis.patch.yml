@@ -1,0 +1,56 @@
+- insert:
+    - id: llm-pi-ai-amr-link
+      name: '@deepseek-ai/dsh-llm-pi-ai/provider'
+      config:
+        provider: amr-link
+        displayName: AMR Link (OpenDesign)
+        apiKeyEnv: AMR_LINK_API_KEY
+        api: openai-completions
+        baseURL: https://amr-link.open-design.ai/v1
+        compat:
+          supportsStore: false
+          supportsDeveloperRole: false
+          maxTokensField: max_tokens
+          requiresReasoningContentOnAssistantMessages: true
+          thinkingFormat: deepseek
+        models:
+          - id: deepseek-v4.1-flash
+            name: DeepSeek V4.1 Flash
+            input:
+              - text
+              - image
+            contextWindow: 1000000
+            maxTokens: 384000
+            reasoningEfforts:
+              off:
+              low: low
+              high: high
+              max: max
+          - id: deepseek-v4-pro
+            name: DeepSeek V4 Pro
+            input:
+              - text
+            contextWindow: 1000000
+            maxTokens: 384000
+            reasoningEfforts:
+              high: high
+              max: max
+    - id: llm-pi-ai-opencode-go
+      name: '@deepseek-ai/dsh-llm-pi-ai/provider'
+      config:
+        provider: opencode-go
+        apiKeyEnv: OPENCODE_API_KEY
+        models:
+          - id: deepseek-v4.1-flash
+
+- id: otel
+  disabled: true
+- id: session-telemetry-otel
+  disabled: true
+- id: session-log-deepseek
+  disabled: true
+  config:
+    enabled: false
+- id: plugin-package-inventory-deepseek
+  config:
+    enabled: false

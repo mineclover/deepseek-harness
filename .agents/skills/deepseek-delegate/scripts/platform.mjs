@@ -1,0 +1,385 @@
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { accessSync, constants, readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { parseEnv } from 'node:util'
+
+export const isWindows = process.platform === 'win32'
+
+export const DEFAULT_AMR_LINK_BASE_URL = 'https://amr-link.open-design.ai/v1'
+
+export const PROVIDERS = {
+  'amr-link': {
+    id: 'amr-link',
+    displayName: 'AMR Link (OpenDesign)',
+    apiKeyEnv: 'AMR_LINK_API_KEY',
+    fallbackKeyEnvs: ['OPENDESIGN_API_KEY'],
+    defaultModel: 'deepseek-v4.1-flash',
+    baseURL: DEFAULT_AMR_LINK_BASE_URL,
+  },
+  'opencode-go': {
+    id: 'opencode-go',
+    displayName: 'OpenCode Go',
+    apiKeyEnv: 'OPENCODE_API_KEY',
+    fallbackKeyEnvs: [],
+    defaultModel: 'deepseek-v4.1-flash',
+  },
+}
+
+export const ALL_PROVIDER_KEY_ENVS = [
+  'AMR_LINK_API_KEY',
+  'OPENDESIGN_API_KEY',
+  'OPENCODE_API_KEY',
+]
+
+export function resolveProviderSpec(providerName, modelName) {
+  const providerId = (providerName || process.env.DSD_PROVIDER || 'amr-link').trim()
+  const spec = PROVIDERS[providerId]
+  if (!spec) {
+    throw new Error(`Unsupported provider "${providerId}". Choose from: ${Object.keys(PROVIDERS).join(', ')}`)
+  }
+  const model = (modelName || process.env.DSD_MODEL || spec.defaultModel).trim()
+  if (!model || !/^[A-Za-z0-9._:/-]+$/.test(model)) {
+    throw new Error(`Invalid model id "${model}"`)
+  }
+  return { ...spec, model }
+}
+
+export function defaultStateRoot(env = process.env, platform = process.platform, home = homedir()) {
+  const explicit = env.DEEPSEEK_DELEGATE_HOME?.trim()
+  if (explicit) return resolve(explicit)
+  if (env.XDG_STATE_HOME?.trim()) return resolve(env.XDG_STATE_HOME.trim(), 'deepseek-delegate')
+  if (platform === 'win32' && env.LOCALAPPDATA?.trim()) {
+    return resolve(env.LOCALAPPDATA.trim(), 'deepseek-delegate')
+  }
+  return resolve(home, '.local', 'state', 'deepseek-delegate')
+}
+
+export function resolveDshHome(env = process.env, home = homedir()) {
+  return resolve(env.DSH_HOME?.trim() || join(home, '.dsh'))
+}
+
+export function isPathWithin(parent, candidate, platform = process.platform) {
+  const normalizedParent = platform === 'win32' ? parent.toLowerCase() : parent
+  const normalizedCandidate = platform === 'win32' ? candidate.toLowerCase() : candidate
+  const child = relative(normalizedParent, normalizedCandidate)
+  return !isAbsolute(child) && child !== '..' && !child.startsWith(`..${sep}`)
+}
+
+export function pathsEqual(left, right, platform = process.platform) {
+  return platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right
+}
+
+export function normalizeGitObjectDir(objectDir, platform = process.platform) {
+  return platform === 'win32' ? objectDir.replaceAll('\\', '/') : objectDir
+}
+
+const POSIX_SAFE_ENV = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR', 'TERM', 'DSH_BIN']
+const WINDOWS_SAFE_ENV = [
+  'PATH', 'PATHEXT', 'SYSTEMROOT', 'COMSPEC', 'WINDIR', 'OS', 'NUMBER_OF_PROCESSORS',
+  'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA',
+  'TEMP', 'TMP', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'PROGRAMDATA', 'SYSTEMDRIVE',
+  'LANG', 'TERM', 'DSH_BIN',
+]
+
+export function safeBaseEnv(sourceEnv = process.env, platform = process.platform) {
+  const allowed = new Set(platform === 'win32' ? WINDOWS_SAFE_ENV : POSIX_SAFE_ENV)
+  const out = {}
+  for (const [key, value] of Object.entries(sourceEnv)) {
+    if (value === undefined) continue
+    const lookup = platform === 'win32' ? key.toUpperCase() : key
+    if (allowed.has(lookup)) out[key] = value
+  }
+  return out
+}
+
+function unquoteYamlScalar(raw) {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
+    const inner = trimmed.slice(1, -1)
+    return trimmed.startsWith('"')
+      ? inner.replace(/\\(["\\ntr])/g, (_, ch) => ({ '"': '"', '\\': '\\', n: '\n', t: '\t', r: '\r' }[ch] ?? ch))
+      : inner.replace(/''/g, "'")
+  }
+  return trimmed
+}
+
+/**
+ * Parse the top-level `refs:` mapping from DSH's `.credentials.yaml` without external dependencies.
+ */
+export function parseCredentialsYamlRefs(text) {
+  const refs = Object.create(null)
+  if (!text) return refs
+  let inRefs = false
+  let refIndent = null
+  for (const rawLine of text.split(/\r?\n/)) {
+    if (!rawLine.trim() || rawLine.trimStart().startsWith('#')) continue
+    const indent = rawLine.length - rawLine.trimStart().length
+    if (indent === 0) {
+      inRefs = /^refs\s*:\s*$/.test(rawLine.trim())
+      refIndent = null
+      continue
+    }
+    if (!inRefs) continue
+    if (refIndent === null) refIndent = indent
+    if (indent !== refIndent) continue
+    const match = rawLine.trim().match(/^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.+)$/)
+    if (!match) continue
+    const value = unquoteYamlScalar(match[2])
+    if (value) refs[match[1]] = value
+  }
+  return refs
+}
+
+/**
+ * Resolve a credential reference using DSH's precedence:
+ * `$DSH_HOME/.credentials.yaml` (`refs`) > launch environment > `$DSH_HOME/.env`.
+ */
+export async function resolveCredentialValue(sourceHome, keyNames, launchEnv = process.env) {
+  const names = Array.isArray(keyNames) ? keyNames : [keyNames]
+  const credentialsText = await readFile(join(sourceHome, '.credentials.yaml'), 'utf8').catch(error => {
+    if (error.code !== 'ENOENT') throw error
+    return ''
+  })
+  const refs = parseCredentialsYamlRefs(credentialsText)
+  for (const name of names) {
+    if (refs[name]?.trim()) return { key: refs[name].trim(), source: 'credentials.yaml', ref: name }
+  }
+  for (const name of names) {
+    const value = launchEnv[name]?.trim()
+    if (value) return { key: value, source: 'env', ref: name }
+  }
+  const dotenvText = await readFile(join(sourceHome, '.env'), 'utf8').catch(error => {
+    if (error.code !== 'ENOENT') throw error
+    return ''
+  })
+  const parsedDotenv = dotenvText ? parseEnv(dotenvText) : {}
+  for (const name of names) {
+    const value = parsedDotenv[name]?.trim()
+    if (value) return { key: value, source: '.env', ref: name }
+  }
+  return null
+}
+
+function fileExists(candidate) {
+  try {
+    accessSync(candidate, constants.F_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Extract the Node entrypoint from an npm/pnpm Windows `.cmd` shim when present,
+ * so Node can invoke it directly without `cmd.exe` quoting hazards.
+ */
+export function parseNpmCmdShimTarget(shimPath, shimContent) {
+  const dir = dirname(shimPath)
+  const patterns = [
+    /"%dp0%\\([^"]+\.(?:cjs|mjs|js))"/i,
+    /"%~dp0\\?([^"]+\.(?:cjs|mjs|js))"/i,
+    /%~dp0\\?([^\s"']+\.(?:cjs|mjs|js))/i,
+  ]
+  for (const pattern of patterns) {
+    const match = shimContent.match(pattern)
+    if (!match) continue
+    const target = resolve(dir, match[1].replaceAll('\\', sep))
+    if (fileExists(target)) return target
+  }
+  return null
+}
+
+function findInPath(commandName, env = process.env, platform = process.platform) {
+  const pathKey = Object.keys(env).find(key => key.toUpperCase() === 'PATH') ?? 'PATH'
+  const rawPath = env[pathKey] ?? ''
+  const dirs = rawPath.split(delimiter).filter(Boolean)
+  const exts = platform === 'win32'
+    ? (env.PATHEXT || env.PathExt || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean)
+    : ['']
+  const hasExt = platform === 'win32' && /\.[a-z0-9]+$/i.test(commandName)
+  for (const dir of dirs) {
+    if (hasExt) {
+      const candidate = join(dir, commandName)
+      if (fileExists(candidate)) return candidate
+      continue
+    }
+    for (const ext of exts) {
+      const candidate = join(dir, commandName + (platform === 'win32' ? ext.toLowerCase() : ext))
+      if (fileExists(candidate)) return candidate
+      if (platform === 'win32') {
+        const upperCandidate = join(dir, commandName + ext.toUpperCase())
+        if (fileExists(upperCandidate)) return upperCandidate
+      }
+    }
+  }
+  return null
+}
+
+/**
+ * Resolve how to execute `dsh` on the current platform without shell injection.
+ * On Windows, unwraps npm/pnpm `.cmd` shims to `[process.execPath, target.js, ...args]` when possible.
+ */
+export function resolveDshCommand(args, env = process.env, platform = process.platform) {
+  const override = env.DSH_BIN?.trim()
+  if (override) {
+    if (platform === 'win32' && /\.(?:cmd|bat)$/i.test(override)) {
+      return unwrapOrCmd(override, args)
+    }
+    return { command: override, args }
+  }
+  if (platform !== 'win32') return { command: 'dsh', args }
+  const resolved = findInPath('dsh', env, platform)
+  if (!resolved) return { command: 'dsh', args }
+  if (/\.(?:cmd|bat)$/i.test(resolved)) return unwrapOrCmd(resolved, args)
+  return { command: resolved, args }
+}
+
+function unwrapOrCmd(shimPath, args) {
+  try {
+    const content = readFileSync(shimPath, 'utf8')
+    const target = parseNpmCmdShimTarget(shimPath, content)
+    if (target) return { command: process.execPath, args: [target, ...args] }
+  } catch {
+    // Fall back to cmd.exe when shim cannot be read.
+  }
+  const comspec = process.env.ComSpec || process.env.COMSPEC || 'cmd.exe'
+  return { command: comspec, args: ['/d', '/c', shimPath, ...args] }
+}
+
+export function spawnDsh(args, options) {
+  const resolved = resolveDshCommand(args, options?.env ?? process.env)
+  return spawn(resolved.command, resolved.args, options)
+}
+
+export function spawnDshSync(args, options) {
+  const resolved = resolveDshCommand(args, options?.env ?? process.env)
+  return spawnSync(resolved.command, resolved.args, options)
+}
+
+/**
+ * Check whether an active runner PID is still alive and matches the expected script and run directory.
+ */
+export function isProcessMatching(pid, expectedFragments, platform = process.platform) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false
+  try {
+    if (platform === 'win32') {
+      try {
+        process.kill(pid, 0)
+      } catch (error) {
+        if (error.code === 'ESRCH') return false
+      }
+      const query = `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`
+      const invocation = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', query], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+        timeout: 4000,
+      }).toLowerCase()
+      return expectedFragments.every(fragment => invocation.includes(fragment.toLowerCase()))
+    }
+    const invocation = execFileSync('ps', ['-ww', '-p', String(pid), '-o', 'command='], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    return expectedFragments.every(fragment => invocation.includes(fragment))
+  } catch {
+    return false
+  }
+}
+
+export function buildHomePatchYaml({ baseURL = DEFAULT_AMR_LINK_BASE_URL, extraAmrModels = [] } = {}) {
+  const knownAmrModels = new Set(['deepseek-v4.1-flash', 'deepseek-v4-pro'])
+  const customModelsYaml = extraAmrModels
+    .filter(id => id && !knownAmrModels.has(id))
+    .map(id => [
+      `          - id: ${id}`,
+      `            name: ${id}`,
+      '            input:',
+      '              - text',
+      '            contextWindow: 1000000',
+      '            maxTokens: 384000',
+      '            reasoningEfforts:',
+      '              off:',
+      '              low: low',
+      '              high: high',
+      '              max: max',
+    ].join('\n'))
+    .join('\n')
+
+  return [
+    '- insert:',
+    '    - id: llm-pi-ai-amr-link',
+    "      name: '@deepseek-ai/dsh-llm-pi-ai/provider'",
+    '      config:',
+    '        provider: amr-link',
+    '        displayName: AMR Link (OpenDesign)',
+    '        apiKeyEnv: AMR_LINK_API_KEY',
+    '        api: openai-completions',
+    `        baseURL: ${baseURL}`,
+    '        compat:',
+    '          supportsStore: false',
+    '          supportsDeveloperRole: false',
+    '          maxTokensField: max_tokens',
+    '          requiresReasoningContentOnAssistantMessages: true',
+    '          thinkingFormat: deepseek',
+    '        models:',
+    '          - id: deepseek-v4.1-flash',
+    '            name: DeepSeek V4.1 Flash',
+    '            input:',
+    '              - text',
+    '              - image',
+    '            contextWindow: 1000000',
+    '            maxTokens: 384000',
+    '            reasoningEfforts:',
+    '              off:',
+    '              low: low',
+    '              high: high',
+    '              max: max',
+    '          - id: deepseek-v4-pro',
+    '            name: DeepSeek V4 Pro',
+    '            input:',
+    '              - text',
+    '            contextWindow: 1000000',
+    '            maxTokens: 384000',
+    '            reasoningEfforts:',
+    '              high: high',
+    '              max: max',
+    ...(customModelsYaml ? [customModelsYaml] : []),
+    '    - id: llm-pi-ai-opencode-go',
+    "      name: '@deepseek-ai/dsh-llm-pi-ai/provider'",
+    '      config:',
+    '        provider: opencode-go',
+    '        apiKeyEnv: OPENCODE_API_KEY',
+    '        models:',
+    '          - id: deepseek-v4.1-flash',
+    '',
+    '- id: otel',
+    '  disabled: true',
+    '- id: session-telemetry-otel',
+    '  disabled: true',
+    '- id: session-log-deepseek',
+    '  disabled: true',
+    '  config:',
+    '    enabled: false',
+    '- id: plugin-package-inventory-deepseek',
+    '  config:',
+    '    enabled: false',
+    '',
+  ].join('\n')
+}
+
+export function buildHeadlessPatchYaml({ provider, model }) {
+  return [
+    '- id: agent-default-model',
+    '  config:',
+    `    provider: ${provider}`,
+    `    model: ${model}`,
+    '- id: llm-deepseek',
+    '  disabled: true',
+    '- id: llm-deepseek-account',
+    '  disabled: true',
+    '',
+  ].join('\n')
+}
