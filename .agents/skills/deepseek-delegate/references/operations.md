@@ -16,7 +16,7 @@ Run commands with `node <skill-dir>/scripts/dsd.mjs`. `-P PROJECT` selects the G
 | `batch MANIFEST [--dry-run]` | Validate and dispatch up to 128 DeepSeek tasks at eight concurrent slots |
 | `batch-status ID` | Print the latest persisted batch state |
 
-For the full Human-in-the-Loop Relay Packet and Dispatch Spec contract, see [relay-pipeline.md](relay-pipeline.md).
+For the step-by-step usage guide, see [usage-guide.md](usage-guide.md). For the full Human-in-the-Loop Relay Packet and Dispatch Spec contract, see [relay-pipeline.md](relay-pipeline.md).
 
 ## TypeScript sources and interfaces
 
@@ -126,7 +126,7 @@ node <skill-dir>/scripts/dsd.mjs batch batch.json
 node <skill-dir>/scripts/dsd.mjs batch-status space-review
 ```
 
-The foreground scheduler stores queue state in `batches/<id>/report.json` under the skill state directory. One batch owns the queue in that state directory. The limit of eight applies to batch work, including any configured gate. The default wall-clock budget is 1800 seconds for implementation and 600 seconds for other task kinds, including direct runs and follow-ups. Override it with `--timeout SECONDS` or a batch task's `timeout`. In a batch, the budget applies independently to each Headless attempt and its gate. A failed or cancelled prerequisite skips its dependents and independent work continues. A dependency controls release timing. Provide any inputs a successor needs in its checkout or in its brief. Use a new batch ID for a new run. After an abrupt process loss, verify the persisted attempts before retrying.
+The foreground scheduler stores queue state in `batches/<id>/report.json` under the skill state directory. One batch owns the queue in that state directory. The limit of eight applies to batch work, including any configured gate. Direct runs, follow-ups and batch tasks run without a wall-clock limit by default. Use `status` or `batch-status` to observe a run and `cancel` to stop it manually. An explicitly supplied `--timeout SECONDS` or batch `timeout` sets a limit. In a batch, an explicit limit applies independently to each Headless attempt and its gate. A failed or cancelled prerequisite skips its dependents and independent work continues. A dependency controls release timing. Provide any inputs a successor needs in its checkout or in its brief. Use a new batch ID for a new run. After an abrupt process loss, verify the persisted attempts before retrying.
 
 When the local ACP Hub enables delegate reports, launched tasks send batch ID, session, turn, tool metadata, and gate status through its private Unix socket (or Windows named pipe `\\.\pipe\acp-hub-report`, overridable with `ACPHUB_REPORT_SOCKET`). Prompts, model answers, tool arguments, and outputs stay in the local attempt files. Tasks skipped before launch appear in the batch report. Socket errors leave batch execution and receipts available.
 

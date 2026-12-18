@@ -2,6 +2,7 @@
   config:
     provider: amr-link
     model: deepseek-v4.1-flash-1214
+    reasoningEffort: max
 - id: llm-deepseek
   disabled: true
 - id: llm-deepseek-account

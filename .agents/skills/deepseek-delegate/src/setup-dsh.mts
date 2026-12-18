@@ -38,6 +38,7 @@ function buildAcpPatchYaml({ provider, model }: { provider: ProviderId; model: s
     '  config:',
     `    provider: ${provider}`,
     `    model: ${model}`,
+    '    reasoningEffort: max',
     '- id: llm-deepseek',
     '  disabled: true',
     '- id: llm-deepseek-account',
@@ -52,6 +53,7 @@ function buildDesktopPatchYaml({ provider, model }: { provider: ProviderId; mode
     '  config:',
     `    provider: ${provider}`,
     `    model: ${model}`,
+    '    reasoningEffort: max',
     '- id: desktop-product-telemetry',
     '  disabled: true',
     '- id: product-analytics',
@@ -66,6 +68,7 @@ function buildWebPatchYaml({ provider, model }: { provider: ProviderId; model: s
     '  config:',
     `    provider: ${provider}`,
     `    model: ${model}`,
+    '    reasoningEffort: max',
     '',
   ].join('\n')
 }

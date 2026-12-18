@@ -145,7 +145,7 @@ export interface BatchTaskSpec {
     provider?: ProviderId;
     model?: string;
     dependsOn: string[];
-    timeout: number;
+    timeout?: number;
     gate?: string[];
     recovery?: BatchRecoveryPolicy;
 }

@@ -1,0 +1,180 @@
+# DeepSeek Delegate 사용 가이드
+
+`deepseek-delegate`는 **DeepSeek V4.1 Flash**를 실무 워커로 두고, **Antigravity(AGY: Gemini 4 Neon · Astra)** 및 **ACP Hub(DeepSeek · OpenCode · Codex)**와 역할을 분리해 협업하기 위한 크로스플랫폼(macOS · Linux · Windows) 위임·릴레이 도구입니다.
+
+- 명령어 레퍼런스: [operations.md](operations.md)
+- 릴레이 패킷·전파 규격: [relay-pipeline.md](relay-pipeline.md)
+- TypeScript 인터페이스 SSOT: [src/contracts.mts](../src/contracts.mts)
+
+---
+
+## 1. 운영 역할 체계와 호출 경로
+
+| 역할 | 담당 | 주요 업무 및 경계 |
+| --- | --- | --- |
+| 실무 처리 · 실행 | **DeepSeek V4.1 Flash** | 요구사항 수집·정리, 리서치, 근거 추출, 반복 작업, 확정된 설계의 코드 구현·테스트. **의도·목표·아키텍처를 임의로 확정하지 않음.** |
+| 기획 · 문서화 | **Gemini 4 Neon (AGY)** | 1차 선택지 도출, 목표 구체화, 방향 설정, 기획안·결과 보고서 작성. **기술 아키텍처를 임의로 확정하지 않음.** |
+| 아키텍처 · 기술 설계 | **Astra (AGY)** | 시스템 구조, 책임 분리, 인터페이스 계약, 의존성 설계, 기술적 적합성 검토. **상위 목표를 임의로 변경하지 않음.** |
+| 의사결정 | **사용자** | 목표 확정, 방향 채택, 주요 설계 결정 승인 및 AGY 투입·전파 승인. |
+
+| 작업 유형 | 권장 경로 |
+| --- | --- |
+| 단순 리서치 · 자료 정리 | DeepSeek (`--kind intake`) |
+| 글쓰기 · 문서 작성 | Neon (AGY) |
+| 조사 기반 기획 | DeepSeek (`intake`) → `pack --target neon` → 사람 → Neon |
+| 신규 시스템 설계 | DeepSeek (`intake`) → `pack` → Neon → 사용자 확정 → Astra |
+| 확정된 설계의 구현 | `dispatch --mode batch` → DeepSeek (`implement` + gate) |
+| 구조적 문제 · 설계 변경 | Astra → `dispatch` → DeepSeek / ACP 클라이언트 |
+| 결과 보고서 작성 | DeepSeek (`result` / `pack`) → Neon |
+
+---
+
+## 2. 최초 환경 세팅 (CC Switch 불필요)
+
+DeepSeek Harness(`dsh`)는 `@deepseek-ai/dsh-llm-pi-ai/provider`를 통해 `https://amr-link.open-design.ai/v1`에 직접 연결됩니다. 별도의 프록시나 스위처 앱을 설치하지 않아도 `amr-link`(기본)와 `opencode-go`(보조)가 함께 동작합니다.
+
+### macOS / Linux
+
+```sh
+npm install -g @deepseek-ai/dsh@0.3.0-rc.3
+dsh --version
+
+# ~/.dsh (headless, acp, web, desktop) 구성 + AGY 스킬 마운트
+node .agents/skills/deepseek-delegate/scripts/setup-dsh.mjs --mount-agy
+```
+
+### Windows (PowerShell)
+
+```powershell
+npm install -g @deepseek-ai/dsh@0.3.0-rc.3
+dsh --version
+
+git clone https://github.com/mineclover/deepseek-harness.git
+node deepseek-harness\.agents\skills\deepseek-delegate\scripts\setup-dsh.mjs --mount-agy
+```
+
+- `--mount-agy`는 `~/.agents/skills/deepseek-delegate`와 `~/.gemini/config/skills/deepseek-delegate`에 링크를 생성합니다 (Windows에서는 관리자 권한 없이 생성되는 디렉터리 `junction` 사용).
+- 기존 설정 파일이 있으면 덮어쓰기 전에 같은 위치에 `.bak` 백업을 남깁니다.
+
+### API 키 등록 및 우선순위
+
+`$DSH_HOME/.env` (macOS/Linux: `~/.dsh/.env`, Windows: `%USERPROFILE%\.dsh\.env`)에 필요한 키를 등록합니다. DSH Web/Desktop 설정 화면에서 저장한 `$DSH_HOME/.credentials.yaml`의 `refs:` 항목도 자동 인식합니다.
+
+```env
+AMR_LINK_API_KEY=여기에_AMR_LINK_키_입력
+# 선택: OpenCode Go 병행 시
+OPENCODE_API_KEY=여기에_OPENCODE_키_입력
+```
+
+조회 우선순위는 DSH 네이티브와 동일합니다: `$DSH_HOME/.credentials.yaml` (`refs`) → 실행 환경변수 → `$DSH_HOME/.env`.
+
+### 모델 및 프로바이더 정책
+
+| 프로바이더 | 기본 모델 | 사전 등록 모델 | 비고 |
+| --- | --- | --- | --- |
+| `amr-link` (기본) | `deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash-1214` (32K 출력, 텍스트+이미지), `deepseek-v4.1-flash` (128K), `deepseek-v4.1-flash-eco` (128K) | Flash 전용 (`deepseek-v4-pro` 미등록) |
+| `opencode-go` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` (서버 측 1214 매핑) | `--provider opencode-go` 또는 `DSD_PROVIDER=opencode-go`로 전환 |
+
+적용 확인:
+
+```sh
+dsh --profile headless --dump-config
+node <skill-dir>/scripts/dsd.mjs usage
+```
+
+---
+
+## 3. 실전 워크플로 레시피
+
+### A. 의사결정 수집 · 정제 → AGY 투입 → 재전파 (전체 릴레이)
+
+```sh
+# 1. 수집 태스크 생성 (read-only 전용 brief-intake.md 템플릿 자동 생성)
+node <skill-dir>/scripts/dsd.mjs -P /path/to/repo new intake-auth --kind intake
+# 반환된 brief.md에 조사 범위와 질문을 채워 넣은 뒤 실행
+node <skill-dir>/scripts/dsd.mjs -P /path/to/repo run intake-auth -C /path/to/repo
+
+# (여러 저장소/모듈을 동시에 수집할 때는 batch.json에 "kind": "intake"로 최대 8슬롯 병렬 실행)
+node <skill-dir>/scripts/dsd.mjs batch intake-batch.json
+
+# 2. 수집 결과를 AGY 투입용 단일 핸드오프 패킷(.md + .json)으로 묶기
+node <skill-dir>/scripts/dsd.mjs pack --batch intake-01 --target neon --output handoff-neon.md
+# 또는 개별 태스크 지정:
+node <skill-dir>/scripts/dsd.mjs -P /path/to/repo pack --tasks intake-auth --target astra -o handoff-astra.md
+```
+
+3. **사람이 `handoff-neon.md` 또는 `handoff-astra.md`를 AGY에 직접 투입**해 기획(Neon) 또는 아키텍처(Astra)를 확정합니다.
+4. 확정된 응답(내부에 `"schema": "dsd-dispatch-spec/v1"` `json` 펜스 블록 포함, 또는 독립 `.json` 파일)을 `dispatch-plan.md`로 저장합니다.
+5. **확정 결과를 워커/ACP 클라이언트로 재전파**합니다:
+
+```sh
+# 5a. DeepSeek Headless 배치로 브리프 + batch.json 생성만 미리 확인
+node <skill-dir>/scripts/dsd.mjs dispatch dispatch-plan.md --mode batch --dry-run
+node <skill-dir>/scripts/dsd.mjs dispatch dispatch-plan.md --mode batch
+
+# 즉시 배치 실행까지 진행하려면 --execute 추가
+node <skill-dir>/scripts/dsd.mjs dispatch dispatch-plan.md --mode batch --execute
+
+# 5b. ACP Hub (DeepSeek / OpenCode / Codex)로 멱등 전파
+node <skill-dir>/scripts/dsd.mjs dispatch dispatch-plan.md --mode acp \
+  --hub-url http://127.0.0.1:4358 --dry-run
+node <skill-dir>/scripts/dsd.mjs dispatch dispatch-plan.md --mode acp \
+  --hub-url http://127.0.0.1:4358
+```
+
+### B. 단건 구현 · 리뷰 · 진단 · 후속 수정
+
+```sh
+# 1. 독립 워크트리 준비 후 태스크 생성
+node <skill-dir>/scripts/dsd.mjs -P /path/to/repo new fix-parser --kind implement
+# brief.md 작성 후 실행 (implement 기본 타임아웃 1800초, 그 외 600초)
+node <skill-dir>/scripts/dsd.mjs -P /path/to/repo run fix-parser -C /path/to/worktree
+
+# 2. 상태 및 결과 확인 (반드시 diff.patch와 독립 테스트로 검증)
+node <skill-dir>/scripts/dsd.mjs -P /path/to/repo status fix-parser
+node <skill-dir>/scripts/dsd.mjs -P /path/to/repo result fix-parser
+
+# 3. 같은 세션에서 추가 수정 지시
+node <skill-dir>/scripts/dsd.mjs -P /path/to/repo followup fix-parser --brief /path/to/followup.md
+
+# 4. 실행 중단
+node <skill-dir>/scripts/dsd.mjs -P /path/to/repo cancel fix-parser
+```
+
+### C. 쿼터 확인 및 프로바이더 전환
+
+```sh
+# OpenCode Go 실시간 잔여 쿼터(5시간/주간/월간) + 양쪽 키 준비 상태 확인
+node <skill-dir>/scripts/dsd.mjs usage
+```
+
+- `opencode-go`: API 키로 `https://opencode.ai/zen/go/v1/usage` 실시간 조회 가능
+- `amr-link`: API 키 전용 잔여량 엔드포인트 미제공 → `https://open-design.ai/cloud/dashboard`에서 확인
+- 특정 태스크만 OpenCode Go로 보낼 때: `dsd.mjs -P PROJECT new NAME --provider opencode-go`
+
+---
+
+## 4. TypeScript 인터페이스 관리 및 재빌드
+
+스킬의 모든 소스와 인터페이스는 `src/*.mts`에서 관리하며, `tsc`로 빌드하면 제로 의존성 런타임(`scripts/*.mjs`)과 타입 선언(`scripts/*.d.mts`)이 함께 생성됩니다.
+
+```sh
+# 저장소 루트에서 실행
+./node_modules/.bin/tsc -p .agents/skills/deepseek-delegate/tsconfig.json --noEmit
+./node_modules/.bin/tsc -p .agents/skills/deepseek-delegate/tsconfig.json
+node --test .agents/skills/deepseek-delegate/test/*.test.mjs
+```
+
+외부 TypeScript 모듈에서 계약을 가져다 쓸 때는 [package.json](../package.json)의 `exports`(`./contracts`, `./relay`, `./batch`, `./platform`, `./headless-reports`)를 참조합니다.
+
+---
+
+## 5. 자주 겪는 문제와 해결
+
+| 증상 | 원인 및 해결 |
+| --- | --- |
+| `Set AMR_LINK_API_KEY in ...` | `$DSH_HOME/.env` 또는 `$DSH_HOME/.credentials.yaml`에 `AMR_LINK_API_KEY`를 추가합니다. |
+| Windows에서 `dsh` 실행 실패 (`ENOENT` / `EINVAL`) | 글로벌 npm `dsh.cmd`가 `PATH`에 있는지 확인하세요. `platform.mjs`가 `.cmd` 심을 자동 언래핑하며, 필요 시 `DSH_BIN` 환경변수로 직접 지정할 수 있습니다. |
+| `Start a new task from a clean checkout` | 새 태스크는 깨끗한 Git 체크아웃/워크트리에서 시작해야 합니다. 이어서 수정할 때는 `followup`을 사용하세요. |
+| `A run owns this task` (`run.lock` 잔류) | `status NAME`으로 실제 실행 중인지 확인하고, 프로세스가 완전히 종료된 경우에만 작업 상태 디렉터리의 `run.lock`을 정리합니다. |
+| 긴 구현 태스크가 시간 초과 | `implement` 기본값은 1800초(30분), 그 외는 600초(10분)입니다. `--timeout SECONDS` 또는 배치 태스크의 `timeout` 필드로 조정하세요. |

@@ -10,13 +10,14 @@ function task(id, dependsOn = []) {
   return { id, dependsOn, project: 'repo', checkout: id, brief: id + '.md' }
 }
 
-test('implementation tasks get 30 minutes by default and accept per-task overrides', () => {
+test('batch tasks are unlimited by default and accept explicit positive timeouts', () => {
   const { tasks } = validateBatch({ id: 'timeouts', tasks: [
     { ...task('implement'), kind: 'implement' },
     task('review'),
     { ...task('explicit'), kind: 'implement', timeout: 900 },
   ] })
-  assert.deepEqual(tasks.map(({ timeout }) => timeout), [1800, 600, 900])
+  assert.deepEqual(tasks.map(({ timeout }) => timeout), [undefined, undefined, 900])
+  assert.throws(() => validateBatch({ id: 'timeouts', tasks: [{ ...task('invalid'), timeout: 0 }] }), /Invalid timeout/)
 })
 
 test('admits 128 tasks, starts at most eight at a time, and rejects task 129', async () => {

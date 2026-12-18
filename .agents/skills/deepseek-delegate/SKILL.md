@@ -48,11 +48,11 @@ Store `AMR_LINK_API_KEY` (and optionally `OPENCODE_API_KEY`) in `$DSH_HOME/.env`
 
 1. Resolve the requested project and checkout. Use the current Git checkout when it is the clear target. Prepare a dedicated Git checkout or worktree for an independent implementation and isolate concurrent changes. Respect the checkout's Git policy.
 2. Pick a task name and kind (`implement`, `review`, `diagnose`, `intake`, or `commit`). Run `node <skill-dir>/scripts/dsd.mjs -P PROJECT new NAME --kind KIND [--provider amr-link|opencode-go] [--model MODEL]`. Fill the returned brief with the goal, allowed files, exact checks, and acceptance criteria. Keep credentials and unnecessary conversation history out of the brief.
-3. Run `node <skill-dir>/scripts/dsd.mjs -P PROJECT run NAME -C CHECKOUT` and wait for the process to exit. The checkout is the worker's cwd. `implement` uses `workspace-write`, while `review`, `diagnose`, and `intake` use `read-only`.
+3. Run `node <skill-dir>/scripts/dsd.mjs -P PROJECT run NAME -C CHECKOUT` and wait for the process to exit. The checkout is the worker's cwd. `implement` uses `workspace-write` (default timeout 1800s), while `review`, `diagnose`, and `intake` use `read-only` (default timeout 600s).
 4. Run `node <skill-dir>/scripts/dsd.mjs -P PROJECT result NAME` for a bounded worker report and receipt summary. Treat the report as a claim. Compare the diff and untracked files with the authorized scope, then run the relevant checks yourself before reporting completion.
 5. For a focused revision, use `node <skill-dir>/scripts/dsd.mjs -P PROJECT followup NAME --brief FILE`. It reuses the recorded session, checkout, profile, provider, and permission mode. Keep the prior attempt's evidence.
 
-For command details, provider routing, Windows setup, task storage, and diagnostics, read [operations.md](references/operations.md).
+For the full Korean walkthrough (4-role model, Windows/macOS setup, `intake` → `pack` → AGY → `dispatch` recipes, and troubleshooting), read [usage-guide.md](references/usage-guide.md). For command details, provider routing, TypeScript build, task storage, and diagnostics, read [operations.md](references/operations.md).
 
 ## Parallel batches
 

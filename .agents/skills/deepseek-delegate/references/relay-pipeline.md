@@ -1,6 +1,6 @@
 # Human-in-the-Loop Relay Pipeline (ACP / DeepSeek ↔ AGY)
 
-This specification defines the file and protocol contract connecting automated ACP/Headless workers (**DeepSeek V4.1 Flash**, OpenCode, Codex) with human-operated **AGY** (**Gemini 4 Neon** for planning/documentation, **Astra** for architecture/technical design) and the **User** (final decision maker).
+This specification defines the file and protocol contract connecting automated ACP/Headless workers (**DeepSeek V4.1 Flash**, OpenCode, Codex) with human-operated **AGY** (**Gemini 4 Neon** for planning/documentation, **Astra** for architecture/technical design) and the **User** (final decision maker). Canonical TypeScript definitions for every schema and wire payload live in [src/contracts.mts](../src/contracts.mts).
 
 By policy, prompts into AGY are always submitted and reviewed by a human. Automation stops cleanly at the **Handoff Packet** and resumes cleanly from an approved **Dispatch Spec**.
 
@@ -107,7 +107,7 @@ After the human and AGY finalize the plan or architecture, save the approved dis
       "checks": ["pnpm --filter @org/auth test"],
       "gate": ["pnpm", "--filter", "@org/auth", "test"],
       "dependsOn": [],
-      "timeout": 600
+      "timeout": 1800
     },
     {
       "id": "acp-codex-review",

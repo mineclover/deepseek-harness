@@ -73,7 +73,7 @@ async function runWorker({ checkout, task, events, diagnostics, args, timeoutMs,
         const onTerminate = () => stop('SIGTERM');
         process.on('SIGINT', onInterrupt);
         process.on('SIGTERM', onTerminate);
-        const timeout = setTimeout(() => stop('timeout'), timeoutMs);
+        const timeout = timeoutMs === undefined ? undefined : setTimeout(() => stop('timeout'), timeoutMs);
         try {
             return await new Promise(resolveWorker => {
                 let launchError;
@@ -158,9 +158,9 @@ async function main() {
     }
     const permissionMode = values['read-only'] ? 'read-only' : 'workspace-write';
     const [checkoutArg, taskArg, runArg] = positionals;
-    const defaultTimeout = !values['read-only'] && !values.commit ? 1800 : 600;
-    const timeoutSeconds = values.timeout !== undefined ? Number(values.timeout) : defaultTimeout;
-    if (!Number.isSafeInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 86400) {
+    const timeoutSeconds = values.timeout === undefined ? undefined : Number(values.timeout);
+    if (timeoutSeconds !== undefined
+        && (!Number.isSafeInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 86400)) {
         throw new Error('Timeout must be an integer between 1 and 86400 seconds');
     }
     const checkout = await realpath(checkoutArg);
@@ -235,7 +235,8 @@ async function main() {
             args.push('--session-id', previous.sessionId);
         args.push('-');
         const execution = await runWorker({
-            checkout, task: join(runDir, 'task.md'), events, diagnostics, args, timeoutMs: timeoutSeconds * 1000,
+            checkout, task: join(runDir, 'task.md'), events, diagnostics, args,
+            ...(timeoutSeconds === undefined ? {} : { timeoutMs: timeoutSeconds * 1000 }),
         });
         const { answer, ...summary } = await summarizeEvents(events);
         const headAfter = currentCommit(checkout);

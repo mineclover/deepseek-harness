@@ -208,10 +208,8 @@ async function launch(task, values, followup, { signal, onRun, inspectChanges = 
             args.push('--inspect-changes');
         if (followup && resume)
             args.push('--resume', resume.path);
-        const effectiveTimeout = values.timeout !== undefined
-            ? String(values.timeout)
-            : String(metadata.kind === 'implement' ? 1800 : 600);
-        args.push('--timeout', effectiveTimeout);
+        if (values.timeout !== undefined)
+            args.push('--timeout', String(values.timeout));
         signal?.throwIfAborted();
         onRun?.(runDir, history.length + 1, metadata);
         const child = spawn(process.execPath, args, { env, stdio: onRun ? 'ignore' : 'inherit' });
@@ -354,7 +352,8 @@ async function executeBatchStage(batch, spec, signal, { stage, retry, diagnosis,
                     for (const secretKey of ALL_PROVIDER_KEY_ENVS)
                         delete env[secretKey];
                     await executeFile(spec.gate[0], spec.gate.slice(1), {
-                        cwd: spec.checkout, env, signal, timeout: spec.timeout * 1000, maxBuffer: 1024 * 1024,
+                        cwd: spec.checkout, env, signal, maxBuffer: 1024 * 1024,
+                        ...(spec.timeout === undefined ? {} : { timeout: spec.timeout * 1000 }),
                     });
                     reporter?.verification('passed', 'gate_passed');
                 }

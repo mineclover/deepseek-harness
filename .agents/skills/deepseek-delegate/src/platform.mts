@@ -472,6 +472,7 @@ export function buildHeadlessPatchYaml({ provider, model }: { provider: Provider
     '  config:',
     `    provider: ${provider}`,
     `    model: ${model}`,
+    '    reasoningEffort: max',
     '- id: llm-deepseek',
     '  disabled: true',
     '- id: llm-deepseek-account',

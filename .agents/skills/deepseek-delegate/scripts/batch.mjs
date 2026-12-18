@@ -64,8 +64,9 @@ export function validateBatch(manifest) {
         if (!Array.isArray(dependsOnRaw) || !dependsOnRaw.every((dependency) => typeof dependency === 'string')) {
             throw new Error('Invalid dependencies for ' + name);
         }
-        const timeout = input.timeout ?? (kind === 'implement' ? 1800 : 600);
-        if (typeof timeout !== 'number' || !Number.isSafeInteger(timeout) || timeout < 1 || timeout > 86400) {
+        const timeout = input.timeout;
+        if (timeout !== undefined
+            && (typeof timeout !== 'number' || !Number.isSafeInteger(timeout) || timeout < 1 || timeout > 86400)) {
             throw new Error('Invalid timeout for ' + name);
         }
         const gateRaw = input.gate;
@@ -104,7 +105,7 @@ export function validateBatch(manifest) {
             brief,
             kind,
             dependsOn: [...new Set(dependsOnRaw)],
-            timeout,
+            ...(timeout !== undefined ? { timeout } : {}),
             ...(gate ? { gate } : {}),
             ...(providerRaw !== undefined && resolvedRoute ? { provider: resolvedRoute.id } : {}),
             ...(modelRaw !== undefined && resolvedRoute ? { model: resolvedRoute.model } : {}),
