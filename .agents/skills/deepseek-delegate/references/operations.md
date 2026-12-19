@@ -19,7 +19,7 @@ Run commands with `node <skill-dir>/scripts/dsd.mjs`. `-P PROJECT` selects the G
 | `batch MANIFEST [--dry-run]` | Validate and dispatch up to 128 DeepSeek tasks at eight concurrent slots |
 | `batch-status ID` | Print the latest persisted batch state |
 
-For the step-by-step usage guide, see [usage-guide.md](usage-guide.md). For the full Human-in-the-Loop Relay Packet and Dispatch Spec contract, see [relay-pipeline.md](relay-pipeline.md).
+For the step-by-step usage guide, see [usage-guide.md](usage-guide.md). For the full Human-in-the-Loop Relay Packet and Dispatch Spec contract, see [relay-pipeline.md](relay-pipeline.md). For observed operational friction and backlog items, see [operations-feedback.md](operations-feedback.md).
 
 ## TypeScript sources and interfaces
 
