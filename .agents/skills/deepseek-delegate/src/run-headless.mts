@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { mkdir, mkdtemp, open, readFile, realpath, rm, unlink, writeFile, type FileHandle } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, open, readFile, realpath, rm, unlink, writeFile, type FileHandle } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { parseArgs } from 'node:util'
@@ -58,6 +59,101 @@ function currentCommit(cwd: string): string | null {
   if (result.status === 1) return null
   if (result.status !== 0) throw new Error('Could not resolve the checkout HEAD')
   return result.stdout.trim()
+}
+
+function globToRegExp(pattern: string): RegExp {
+  const normalized = pattern.replace(/\\/g, '/').replace(/^\.\//, '')
+  if (normalized.endsWith('/')) {
+    const escapedPrefix = normalized.replace(/[.+^${}()|[\]\\*?]/g, '\\$&')
+    return new RegExp(`^${escapedPrefix}`)
+  }
+  let source = '^'
+  for (let i = 0; i < normalized.length; i++) {
+    const ch = normalized[i]
+    if (ch === '*' && normalized[i + 1] === '*') {
+      source += normalized[i + 2] === '/' ? '(?:.*/)?' : '.*'
+      i += normalized[i + 2] === '/' ? 2 : 1
+    } else if (ch === '*') {
+      source += '[^/]*'
+    } else if (ch === '?') {
+      source += '[^/]'
+    } else if (/[.+^${}()|[\]\\]/.test(ch)) {
+      source += '\\' + ch
+    } else {
+      source += ch
+    }
+  }
+  source += '$'
+  return new RegExp(source)
+}
+
+function matchesAnyPattern(relPath: string, regexes: readonly RegExp[]): boolean {
+  const normalized = relPath.replace(/\\/g, '/')
+  return regexes.some(regex => regex.test(normalized))
+}
+
+function parsePorcelainZPaths(output: string): string[] {
+  const paths = new Set<string>()
+  const entries = output.split('\0')
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i]
+    if (!entry || entry.length < 4) continue
+    const code = entry.slice(0, 2)
+    const filePath = entry.slice(3)
+    if (filePath) paths.add(filePath)
+    if ((code.includes('R') || code.includes('C')) && i + 1 < entries.length) {
+      const originPath = entries[++i]
+      if (originPath) paths.add(originPath)
+    }
+  }
+  return [...paths].sort()
+}
+
+async function fingerprintPath(checkout: string, relPath: string): Promise<string> {
+  const fullPath = join(checkout, relPath)
+  try {
+    const info = await lstat(fullPath)
+    if (info.isSymbolicLink()) {
+      return `symlink:${info.size}:${info.mtimeMs}`
+    }
+    if (!info.isFile()) return `other:${info.mode}:${info.mtimeMs}`
+    const data = await readFile(fullPath)
+    return `file:${createHash('sha256').update(data).digest('hex')}`
+  } catch (error: unknown) {
+    if (isErrnoException(error) && error.code === 'ENOENT') return 'deleted'
+    throw error
+  }
+}
+
+async function snapshotDirtyFiles(checkout: string): Promise<Map<string, string>> {
+  const output = git(checkout, 'status', '--porcelain=v1', '-z', '--untracked-files=all')
+  const map = new Map<string, string>()
+  for (const relPath of parsePorcelainZPaths(output)) {
+    map.set(relPath, await fingerprintPath(checkout, relPath))
+  }
+  return map
+}
+
+async function computeChangedFiles(
+  checkout: string,
+  before: ReadonlyMap<string, string>,
+  after: ReadonlyMap<string, string>,
+): Promise<string[]> {
+  const candidates = new Set<string>([...before.keys(), ...after.keys()])
+  const changed: string[] = []
+  for (const relPath of [...candidates].sort()) {
+    const prev = before.get(relPath)
+    const next = after.get(relPath)
+    if (prev !== undefined && next !== undefined) {
+      if (prev !== next) changed.push(relPath)
+      continue
+    }
+    // Path appeared or disappeared from git status (e.g. clean -> edited or edited -> reverted).
+    changed.push(relPath)
+  }
+  // Ignore paths whose bytes remained identical across snapshot boundaries if re-reported.
+  void checkout
+  return changed
 }
 
 async function runWorker({
@@ -176,11 +272,14 @@ async function main(): Promise<void> {
       commit: { type: 'boolean', default: false },
       'read-only': { type: 'boolean', default: false },
       'inspect-changes': { type: 'boolean', default: false },
+      'allow-path': { type: 'string', multiple: true },
     },
   })
   if (positionals.length !== 3) {
-    throw new Error('Usage: node run-headless.mjs <checkout> <task-file> <new-run-dir> [--resume <receipt.json> | --commit] [--read-only [--inspect-changes]] [--allow-dirty] [--cwd <dir>] [--timeout <seconds>]')
+    throw new Error('Usage: node run-headless.mjs <checkout> <task-file> <new-run-dir> [--resume <receipt.json> | --commit] [--read-only [--inspect-changes]] [--allow-dirty] [--allow-path <glob>] [--cwd <dir>] [--timeout <seconds>]')
   }
+  const allowPathPatterns = (values['allow-path'] ?? []).map(item => item.trim()).filter(Boolean)
+  const allowPathRegexes = allowPathPatterns.map(globToRegExp)
   if (values.commit && (values.resume || values['read-only'] || values['allow-dirty'])) {
     throw new Error('--commit needs a fresh writable session')
   }
@@ -260,6 +359,7 @@ async function main(): Promise<void> {
 
     await mkdir(runDir, { mode: 0o700 })
     const treeBefore = values['inspect-changes'] && baseCommit ? await workingTree(checkout, baseCommit, runDir) : null
+    const dirtyBefore = !values.commit ? await snapshotDirtyFiles(checkout) : null
     const save = (name: string, text: string): Promise<void> => writeFile(join(runDir, name), text, { mode: 0o600, flag: 'wx' })
     const workerTask = values.commit
       ? `${taskText.trimEnd()}\n\nCommit only the existing staged snapshot. Keep working files and Git configuration as they are. Run exactly one local commit and do not push.\n`
@@ -277,6 +377,19 @@ async function main(): Promise<void> {
     const { answer, ...summary } = await summarizeEvents(events)
     const headAfter = currentCommit(checkout)
     const statusAfter = git(checkout, 'status', '--short', '--untracked-files=all')
+    const dirtyAfter = dirtyBefore ? await snapshotDirtyFiles(checkout) : null
+    const changedFiles = dirtyBefore && dirtyAfter
+      ? await computeChangedFiles(checkout, dirtyBefore, dirtyAfter)
+      : []
+    const scopeViolations = allowPathRegexes.length > 0
+      ? changedFiles.filter(filePath => !matchesAnyPattern(filePath, allowPathRegexes))
+      : []
+    const diffStat = !values.commit && baseCommit && changedFiles.length > 0
+      ? git(checkout, 'diff', '--stat', '--no-ext-diff', '--no-textconv', baseCommit, '--', ...changedFiles).trimEnd()
+      : ''
+    const workerDeltaPatch = !values.commit && baseCommit && changedFiles.length > 0
+      ? git(checkout, 'diff', '--no-ext-diff', '--no-textconv', '--binary', baseCommit, '--', ...changedFiles)
+      : ''
     const treeAfter = treeBefore && baseCommit ? await workingTree(checkout, baseCommit, runDir) : null
     const checkoutUnchanged = !treeBefore || (treeAfter !== null && treeBefore.tree === treeAfter.tree && treeBefore.index === treeAfter.index)
     const commitVerified = Boolean(stagedTree && headAfter && headAfter !== baseCommit && !statusAfter
@@ -288,6 +401,7 @@ async function main(): Promise<void> {
       && (!previous || previous.sessionId === summary.sessionId)
       && (values.commit ? commitVerified : baseCommit === headAfter)
       && (!values['read-only'] || (statusBefore === statusAfter && checkoutUnchanged))
+      && scopeViolations.length === 0
     const receipt: HeadlessReceipt = {
       profile: 'headless',
       version,
@@ -300,6 +414,9 @@ async function main(): Promise<void> {
       ...(resumePath ? { resumePath } : {}),
       ...(values.commit ? { stagedTree, commitVerified } : {}),
       ...(treeBefore ? { checkoutUnchanged } : {}),
+      ...(dirtyBefore ? { changedFiles } : {}),
+      ...(scopeViolations.length > 0 ? { scopeViolations } : {}),
+      ...(diffStat ? { diffStat } : {}),
       ...execution,
       ...summary,
       completed,
@@ -307,12 +424,14 @@ async function main(): Promise<void> {
     const diffText = stagedPatch ?? (baseCommit
       ? git(checkout, 'diff', '--no-ext-diff', '--no-textconv', '--binary', baseCommit, '--')
       : '')
-    await Promise.all([
+    const writes: Promise<void>[] = [
       save('status.txt', statusAfter),
       save('answer.md', answer + '\n'),
       save('diff.patch', diffText),
       save('receipt.json', JSON.stringify(receipt, null, 2) + '\n'),
-    ])
+    ]
+    if (workerDeltaPatch) writes.push(save('worker-delta.patch', workerDeltaPatch))
+    await Promise.all(writes)
     console.log(`Headless turn ${completed ? 'completed' : 'requires review'}: ${join(runDir, 'receipt.json')}`)
     if (!completed) process.exitCode = 1
   } finally {

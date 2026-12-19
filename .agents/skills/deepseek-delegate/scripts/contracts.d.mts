@@ -110,7 +110,18 @@ export interface HeadlessReceipt {
     readonly finalCount: number;
     readonly malformedLines: number;
     readonly tools: Record<string, number>;
+    readonly changedFiles?: readonly string[];
+    readonly scopeViolations?: readonly string[];
+    readonly diffStat?: string;
     readonly completed: boolean;
+}
+/** Live progress summary extracted from an in-flight `events.jsonl`. */
+export interface LiveProgress {
+    readonly lastEventAt?: string;
+    readonly turn?: number;
+    readonly step?: number;
+    readonly toolCount: number;
+    readonly lastTool?: string;
 }
 /** Automatic retry configuration for agent execution failures and premature session exits. */
 export interface RetryPolicy {
@@ -141,6 +152,10 @@ export interface TaskStatusReport {
     sessionId?: string;
     commitVerified?: boolean;
     tools?: Record<string, number>;
+    changedFiles?: readonly string[];
+    scopeViolations?: readonly string[];
+    diffStat?: string;
+    progress?: LiveProgress;
 }
 /** Optional recovery briefs for failed implementation gates in a batch. */
 export interface BatchRecoveryPolicy {

@@ -1,6 +1,6 @@
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFile, mkdir, open, readFile, readdir, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, open, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -16,7 +16,7 @@ const kinds = ['implement', 'review', 'diagnose', 'intake', 'commit'];
 const readOnlyKinds = ['review', 'diagnose', 'intake'];
 const usage = `Usage: node dsd.mjs [-P PROJECT] COMMAND [NAME] [options]
   new NAME [--kind implement|review|diagnose|intake|commit] [--provider amr-link|opencode-go] [--model MODEL]
-  run NAME [-C CHECKOUT] [--require-clean] [--timeout SECONDS] [--max-retries N] [--retry-delay SECONDS]
+  run NAME [-C CHECKOUT] [--require-clean] [--allow-path GLOB]... [--timeout SECONDS] [--max-retries N] [--retry-delay SECONDS]
   status [NAME]
   result NAME
   followup NAME --brief FILE [--timeout SECONDS] [--max-retries N] [--retry-delay SECONDS]
@@ -100,6 +100,56 @@ function isActive(active) {
         return false;
     return isProcessMatching(active.pid, [runner, active.runDir]);
 }
+async function readLiveProgress(eventsPath) {
+    let mtimeIso;
+    let raw;
+    try {
+        const info = await stat(eventsPath);
+        mtimeIso = info.mtime.toISOString();
+        raw = await readFile(eventsPath, 'utf8');
+    }
+    catch (error) {
+        if (isErrnoException(error) && error.code === 'ENOENT')
+            return undefined;
+        throw error;
+    }
+    let turn;
+    let step;
+    let toolCount = 0;
+    let lastTool;
+    let lastEventAt = mtimeIso;
+    for (const line of raw.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed)
+            continue;
+        let event;
+        try {
+            event = JSON.parse(trimmed);
+        }
+        catch {
+            continue;
+        }
+        if (!event || typeof event !== 'object')
+            continue;
+        if (typeof event.timestamp === 'string' && event.timestamp.length > 0)
+            lastEventAt = event.timestamp;
+        if (typeof event.turn === 'number' && Number.isInteger(event.turn))
+            turn = event.turn;
+        if (typeof event.step === 'number' && Number.isInteger(event.step))
+            step = event.step;
+        if (event.type === 'tool_call' && typeof event.tool === 'string') {
+            toolCount++;
+            lastTool = event.tool;
+        }
+    }
+    return {
+        ...(lastEventAt ? { lastEventAt } : {}),
+        ...(turn !== undefined ? { turn } : {}),
+        ...(step !== undefined ? { step } : {}),
+        toolCount,
+        ...(lastTool ? { lastTool } : {}),
+    };
+}
 async function status(task, result = false) {
     const metadata = await readJson(join(task, 'task.json'));
     if (!metadata)
@@ -120,18 +170,29 @@ async function status(task, result = false) {
     };
     if (current)
         details.attempt = current;
+    if (current && (state === 'running' || !receipt)) {
+        const progress = await readLiveProgress(join(current, 'run', 'events.jsonl'));
+        if (progress)
+            details.progress = progress;
+    }
     if (receipt) {
         Object.assign(details, {
             checkout: receipt.checkout, baseCommit: receipt.baseCommit, headAfter: receipt.headAfter,
             exitCode: receipt.exitCode, finalReason: receipt.finalReason, sessionId: receipt.sessionId,
             commitVerified: receipt.commitVerified, tools: receipt.tools,
+            ...(receipt.changedFiles !== undefined ? { changedFiles: receipt.changedFiles } : {}),
+            ...(receipt.scopeViolations !== undefined ? { scopeViolations: receipt.scopeViolations } : {}),
+            ...(receipt.diffStat !== undefined ? { diffStat: receipt.diffStat } : {}),
         });
     }
     console.log(JSON.stringify(details, null, 2));
     if (result && receipt && current) {
         const answer = await readFile(join(current, 'run', 'answer.md'), 'utf8');
         console.log('\nWorker report\n' + answer.trim());
-        console.log('Review ' + join(current, 'run', 'diff.patch') + ' and ' + join(current, 'run', 'status.txt'));
+        const deltaPath = receipt.changedFiles && receipt.changedFiles.length > 0
+            ? join(current, 'run', 'worker-delta.patch')
+            : join(current, 'run', 'diff.patch');
+        console.log('Review ' + deltaPath + ' and ' + join(current, 'run', 'status.txt'));
     }
 }
 async function list(project) {
@@ -273,6 +334,11 @@ async function launch(task, values, followup, { signal, onRun, inspectChanges = 
             args.push('--inspect-changes');
         if (effectiveAllowDirty)
             args.push('--allow-dirty');
+        for (const pattern of values.allowPaths ?? []) {
+            const trimmed = pattern.trim();
+            if (trimmed)
+                args.push('--allow-path', trimmed);
+        }
         if (values.cwd)
             args.push('--cwd', await realpath(values.cwd));
         if (followup && resume)
@@ -506,6 +572,7 @@ async function main() {
             project: { type: 'string', short: 'P' },
             checkout: { type: 'string', short: 'C' },
             'require-clean': { type: 'boolean', default: false },
+            'allow-path': { type: 'string', multiple: true },
             kind: { type: 'string', default: 'implement' },
             provider: { type: 'string' },
             model: { type: 'string' },
@@ -546,7 +613,8 @@ async function main() {
         || extra.length || (!name && !['status', 'usage', 'pack', 'pack-plans', 'lane-tick', 'readiness', 'space-readiness'].includes(command))
         || (name && ['usage', 'pack', 'pack-plans', 'lane-tick', 'readiness', 'space-readiness'].includes(command))
         || (values['dry-run'] && !['batch', 'dispatch', 'lane-tick', 'readiness', 'space-readiness'].includes(command))
-        || (values['require-clean'] && command !== 'run')) {
+        || (values['require-clean'] && command !== 'run')
+        || ((values['allow-path']?.length ?? 0) > 0 && command !== 'run')) {
         throw new Error(usage);
     }
     if (command === 'usage')
@@ -793,6 +861,7 @@ async function main() {
             ...values,
             checkout: values.checkout ?? project,
             requireClean: Boolean(values['require-clean']),
+            allowPaths: values['allow-path'] ?? [],
         }
         : values;
     const outcome = await cancellable(signal => launchWithRetry(task, launchValues, command === 'followup', retryPolicy, { signal }));
