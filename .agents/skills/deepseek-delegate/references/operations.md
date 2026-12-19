@@ -1,11 +1,11 @@
 # DeepSeek delegation operations
 
-Run commands with `node <skill-dir>/scripts/dsd.mjs`. `-P PROJECT` selects the Git project used to find the task record. `-C CHECKOUT` selects the actual worker cwd on the first run. Paths may contain spaces and work on macOS, Linux, and Windows.
+Run commands with `node <skill-dir>/scripts/dsd.mjs`. `-P PROJECT` selects the Git project used to find the task record and serves as the default checkout when `-C` is omitted on `run`. `-C CHECKOUT` optionally overrides the worker cwd (for example, an isolated worktree). Paths may contain spaces and work on macOS, Linux, and Windows.
 
 | Command | Behavior |
 | --- | --- |
 | `new NAME [--kind implement\|review\|diagnose\|intake\|commit] [--provider amr-link\|opencode-go] [--model MODEL]` | Write a brief (`brief-intake.md` for `intake`) and create task-local DSH configuration |
-| `run NAME -C CHECKOUT [--timeout SECONDS] [--max-retries N] [--retry-delay SECONDS]` | Launch a Headless attempt with automatic retry on execution failure or premature session exit (default `--max-retries 2`, `--retry-delay 3`) |
+| `run NAME [-C CHECKOUT] [--require-clean] [--timeout SECONDS] [--max-retries N] [--retry-delay SECONDS]` | Launch a Headless attempt directly on the project's main checkout by default (`--allow-dirty` for `implement`, `--inspect-changes` for read-only kinds; pass `--require-clean` or `-C WORKTREE` to enforce clean-checkout isolation) with automatic retry (default `--max-retries 2`, `--retry-delay 3`) |
 | `status [NAME]` | Read the current state of one task or list the project's tasks |
 | `result NAME` | Print the receipt summary and bounded worker answer |
 | `followup NAME --brief FILE [--timeout SECONDS] [--max-retries N] [--retry-delay SECONDS]` | Continue a recorded implementation or read-only session with automatic retry |
@@ -101,7 +101,7 @@ Every attempt keeps its own `attempt-NNNNNN/` directory. When all retries are ex
 
 ## Parallel batches
 
-Use one trusted JSON manifest. Resolve paths relative to the manifest or pass absolute paths. Give each task a separate clean checkout and a completed brief. The batch accepts `review` (the default), `diagnose`, `intake`, and `implement`, plus optional per-task `provider` and `model` fields. Specify the test or acceptance command as an argv array. The gate receives the private file paths `DSD_RECEIPT` and `DSD_ANSWER` and runs in the task checkout with provider API keys stripped.
+Use one trusted JSON manifest. Resolve paths relative to the manifest or pass absolute paths. Give each concurrent task a distinct checkout root (each checkout holds an exclusive lock while running) and a completed brief. Batch `implement` tasks default to `--allow-dirty` and read-only tasks (`review`, `diagnose`, `intake`) default to `--inspect-changes`, so a single-task or multi-repo batch can target main checkouts directly. The batch accepts `review` (the default), `diagnose`, `intake`, and `implement`, plus optional per-task `provider` and `model` fields. Specify the test or acceptance command as an argv array. The gate receives the private file paths `DSD_RECEIPT` and `DSD_ANSWER` and runs in the task checkout with provider API keys stripped.
 
 ```json
 {

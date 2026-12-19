@@ -71,7 +71,7 @@ const kinds: readonly TaskKind[] = ['implement', 'review', 'diagnose', 'intake',
 const readOnlyKinds: readonly ReadOnlyTaskKind[] = ['review', 'diagnose', 'intake']
 const usage = `Usage: node dsd.mjs [-P PROJECT] COMMAND [NAME] [options]
   new NAME [--kind implement|review|diagnose|intake|commit] [--provider amr-link|opencode-go] [--model MODEL]
-  run NAME -C CHECKOUT [--timeout SECONDS] [--max-retries N] [--retry-delay SECONDS]
+  run NAME [-C CHECKOUT] [--require-clean] [--timeout SECONDS] [--max-retries N] [--retry-delay SECONDS]
   status [NAME]
   result NAME
   followup NAME --brief FILE [--timeout SECONDS] [--max-retries N] [--retry-delay SECONDS]
@@ -242,6 +242,7 @@ interface LaunchValues {
   checkout?: string
   cwd?: string
   allowDirty?: boolean
+  requireClean?: boolean
   brief?: string
   timeout?: string | number
 }
@@ -277,7 +278,10 @@ async function launchWithRetry(
   let retries = 0
   let lastRetryReason: string | undefined
   for (;;) {
-    const outcome = await launch(task, currentValues, currentFollowup, options)
+    const effectiveInspectChanges = Boolean(
+      options.inspectChanges || (!currentFollowup && isReadOnlyKind(metadata.kind) && !currentValues.requireClean),
+    )
+    const outcome = await launch(task, currentValues, currentFollowup, { ...options, inspectChanges: effectiveInspectChanges })
     const stderrText = await readFile(join(outcome.runDir, 'stderr.log'), 'utf8').catch((error: unknown) => {
       if (isErrnoException(error) && error.code === 'ENOENT') return ''
       throw error
@@ -287,7 +291,7 @@ async function launchWithRetry(
       outcome,
       receipt: outcome.receipt,
       stderrText,
-      inspectChanges: options.inspectChanges,
+      inspectChanges: effectiveInspectChanges,
       aborted: options.signal?.aborted ?? false,
     })
     if (!decision.shouldRetry || retries >= policy.maxRetries) {
@@ -371,11 +375,15 @@ async function launch(
     const attempt = join(task, `attempt-${String(history.length + 1).padStart(6, '0')}`)
     await mkdir(attempt, { mode: 0o700 })
     const runDir = join(attempt, 'run')
+    const effectiveAllowDirty = !followup
+      && !isReadOnlyKind(metadata.kind)
+      && metadata.kind !== 'commit'
+      && (values.allowDirty ?? !values.requireClean)
     const args = [runner, checkout, brief, runDir]
     if (metadata.kind === 'commit') args.push('--commit')
     if (isReadOnlyKind(metadata.kind)) args.push('--read-only')
     if (inspectChanges) args.push('--inspect-changes')
-    if (values.allowDirty) args.push('--allow-dirty')
+    if (effectiveAllowDirty) args.push('--allow-dirty')
     if (values.cwd) args.push('--cwd', await realpath(values.cwd))
     if (followup && resume) args.push('--resume', resume.path)
     if (values.timeout !== undefined) args.push('--timeout', String(values.timeout))
@@ -594,6 +602,7 @@ async function main(): Promise<void> {
     options: {
       project: { type: 'string', short: 'P' },
       checkout: { type: 'string', short: 'C' },
+      'require-clean': { type: 'boolean', default: false },
       kind: { type: 'string', default: 'implement' },
       provider: { type: 'string' },
       model: { type: 'string' },
@@ -632,7 +641,8 @@ async function main(): Promise<void> {
     || !['new', 'run', 'status', 'result', 'followup', 'cancel', 'usage', 'pack', 'pack-plans', 'lane-tick', 'readiness', 'space-readiness', 'dispatch', 'batch', 'batch-status'].includes(command)
     || extra.length || (!name && !['status', 'usage', 'pack', 'pack-plans', 'lane-tick', 'readiness', 'space-readiness'].includes(command))
     || (name && ['usage', 'pack', 'pack-plans', 'lane-tick', 'readiness', 'space-readiness'].includes(command))
-    || (values['dry-run'] && !['batch', 'dispatch', 'lane-tick', 'readiness', 'space-readiness'].includes(command))) {
+    || (values['dry-run'] && !['batch', 'dispatch', 'lane-tick', 'readiness', 'space-readiness'].includes(command))
+    || (values['require-clean'] && command !== 'run')) {
     throw new Error(usage)
   }
   if (command === 'usage') return checkUsage()
@@ -878,7 +888,14 @@ async function main(): Promise<void> {
     return console.log('Cancellation requested. Wait for the runner to exit before resuming.')
   }
   const retryPolicy = parseRetryPolicy(values['max-retries'], values['retry-delay'])
-  const outcome = await cancellable(signal => launchWithRetry(task, values, command === 'followup', retryPolicy, { signal }))
+  const launchValues: LaunchValues = command === 'run'
+    ? {
+      ...values,
+      checkout: values.checkout ?? project,
+      requireClean: Boolean(values['require-clean']),
+    }
+    : values
+  const outcome = await cancellable(signal => launchWithRetry(task, launchValues, command === 'followup', retryPolicy, { signal }))
   if (outcome.exitCode !== 0 || !outcome.receipt?.completed) process.exitCode = 1
 }
 
