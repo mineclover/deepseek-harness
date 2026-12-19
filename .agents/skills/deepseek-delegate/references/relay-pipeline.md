@@ -8,7 +8,8 @@ By policy, prompts into AGY are always submitted and reviewed by a human. Automa
 
 ```mermaid
 flowchart LR
-  S1["1. Intake (ACP / dsd batch)"] --> S2["2. Pack (Handoff Packet)"]
+  S0["0. Readiness (5 Gates: local / external-docs / chatgpt-space)"] --> S1["1. Intake (ACP / dsd batch)"]
+  S1 --> S2["2. Pack (Handoff Packet)"]
   S2 -->|"Human submits to AGY"| S3["3. AGY Review (Neon / Astra)"]
   S3 -->|"User approves decisions"| S4["4. Decision & Dispatch Spec"]
   S4 -->|"dsd dispatch (batch or acp)"| S5["5. Propagate (DeepSeek / ACP clients)"]
@@ -17,6 +18,7 @@ flowchart LR
 
 | Stage | Owner | Input | Output Artifact | Allowed Mutations |
 | --- | --- | --- | --- | --- |
+| 0. Readiness | `dsd.mjs readiness` (0-token scan + optional read-only Flash intake) | Target repo + any input channel (`local`, `external-docs`, or `chatgpt-space` adapter) | Readiness scorecard (`G1`–`G5`) / intake brief / AGY handoff packet | None (`read-only`) |
 | 1. Intake | DeepSeek V4.1 Flash (`--kind intake`) | Raw request + target checkouts | Per-task `receipt.json` + `answer.md` | None (`read-only`) |
 | 2. Pack | `dsd.mjs pack` | One or more task names or a `--batch ID` | `handoff-<id>.md` + `handoff-<id>.json` | State/output file only |
 | 3. AGY Review | Human + AGY (Neon / Astra) | `handoff-<id>.md` pasted/opened by human | Plan / Architecture / Decision response | Human-guided |
@@ -31,6 +33,10 @@ flowchart LR
 ### CLI
 
 ```sh
+# Run source-agnostic 5-Gate Readiness intake (ChatGPT Space is one intake adapter via --space)
+node <skill-dir>/scripts/dsd.mjs readiness --root <repo> [--source <doc1,doc2>] --run --target neon -o handoff-readiness.md
+node <skill-dir>/scripts/dsd.mjs readiness --space <alias> --run --target neon -o handoff-readiness.md
+
 # Pack an entire batch
 node <skill-dir>/scripts/dsd.mjs pack --batch <batch-id> --target neon --output handoff-neon.md
 
