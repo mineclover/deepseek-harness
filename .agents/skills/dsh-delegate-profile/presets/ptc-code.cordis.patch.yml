@@ -1,0 +1,4 @@
+# Enable the bundled PTC tool registry (run_code). Trade-off: native tool schemas
+# become PTC bindings, so supervisor visibility shifts to bridged PTC sub-calls.
+- id: tool-registry-ptc
+  disabled: false

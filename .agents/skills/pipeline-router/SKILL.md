@@ -11,7 +11,7 @@ Route work across the four-role operating model and five pipeline tracks without
 
 | Role | Owner | Allowed scope | Hard boundary |
 | --- | --- | --- | --- |
-| Execution & information processing | **DeepSeek V4.1 Flash** (`amr-link/deepseek-v4.1-flash-1214`, `reasoningEffort: max`, fallback `opencode-go/deepseek-v4.1-flash`) | Research, requirement extraction, classification, scoped implementation, tests, File-as-Queue lane ticks | Never finalize user intent, product goals, or system architecture alone. Never use `deepseek-v4-pro`. |
+| Execution & information processing | **DeepSeek V4.1 Flash** (`opencode-go/deepseek-v4.1-flash`, `reasoningEffort: max`; fallback/alternative `amr-link/deepseek-v4.1-flash-1214`) | Research, requirement extraction, classification, scoped implementation, tests, File-as-Queue lane ticks | Never finalize user intent, product goals, or system architecture alone. Never use `deepseek-v4-pro`. |
 | Planning & documentation | **Gemini 4 Neon** (AGY) | First-pass options, goal refinement, scope plans, reports, documentation | Do not lock low-level technical architecture without Astra review. |
 | Architecture & technical design | **Astra** (AGY) | System structure, module responsibilities, interface definitions, dependency rules, technical review, canonical plan review | Do not change user-confirmed product goals unilaterally. |
 | Decisions & AGY relay | **User** | Confirm goals, adopt direction, approve canonical plans, submit AGY packets | AGY prompts are always submitted directly by the human; never automate AGY submission. |
@@ -20,7 +20,7 @@ Route work across the four-role operating model and five pipeline tracks without
 
 | Track | Owns | Primary skill / package | When to route here |
 | --- | --- | --- | --- |
-| **Track 1** | Headless DeepSeek Flash execution, auto-retry, `--kind intake`, `readiness`, `pack`, `pack-plans`, `lane-tick`, `dispatch`, quota check | [deepseek-delegate](../deepseek-delegate/SKILL.md) | Scoped tasks, source-agnostic readiness intake, parallel batches, 1-tick lane execution, AGY packet packing, or approved dispatch propagation. |
+| **Track 1** | Headless DeepSeek Flash execution, auto-retry, `--kind intake`, `readiness`, `pack`, `pack-plans`, `lane-tick`, `dispatch`, quota check | [deepseek-delegate](../deepseek-delegate/SKILL.md) (with [dsh-delegate-profile](../dsh-delegate-profile/SKILL.md) for minimal-delta `--overlay` profile design and verification) | Scoped tasks, source-agnostic readiness intake, parallel batches, 1-tick lane execution, AGY packet packing, or approved dispatch propagation. |
 | **Track 2** | File-as-Queue SSOT x ACP v3 (`blueprint.json`, `PAUSE`, OS `wx` locks, `auto-next`, `planning_gate`, 3-role ACP Policy Gate, `emit-shim`) | `gemini-tasks-worker-handoff` / `@writing-workspace/acp-file-queue` | Onboarding a repo onto a queue, linting/issuing blueprints, running 3-role Push ACP worker pools (`--agent deepseek`), or auditing/approving queue state. |
 | **Track 3** | Live ACP session supervision & multi-client dispatch (`deepseek`, `opencode`, `codex`) | `deepseek-orchestration` ACP Hub | Running live ACP Hub (`127.0.0.1:4319`) and dispatching approved `dsd-dispatch-spec/v1` payloads via `--mode acp`. |
 | **Track 4** | Domain repositories & active initiatives | [track-map.md](references/track-map.md) | Locating project roots (`divination-knowledge-md-meta`, `filebridge`, `scene-platform`, `pipe-builder`, `fishbone` in ChatGPT Space) before running Track 1 or Track 2. |
@@ -68,6 +68,6 @@ Standard 4-step transition from **any** planning channel into Track 2 execution:
 - **No default wall-clock timeout:** DeepSeek workers run with `reasoningEffort: max` and no default timeout; pass `--timeout` only when a caller needs an explicit cap.
 - **Automatic retry on failure/premature exit:** `dsd.mjs run`, `followup`, `batch`, and `lane-tick` retry transient failures and resume premature session exits automatically (`--max-retries` default `2`), while failing fast on auth/quota/config errors.
 - **Fail-Closed canonical approval:** Workers never auto-approve canonical/protected `proposed_plan` files and never run `git push` without explicit user authorization.
-- **Cross-platform host setup:** Run `node <deepseek-delegate>/scripts/setup-dsh.mjs --mount-agy` on macOS, Linux, or Windows to configure `$DSH_HOME` (`amr-link` + `opencode-go`) and mount both `deepseek-delegate` and `pipeline-router` into AGY.
+- **Cross-platform host setup:** Run `node <deepseek-delegate>/scripts/setup-dsh.mjs --mount-agy` on macOS, Linux, or Windows to configure `$DSH_HOME` (`amr-link` + `opencode-go`) and mount `deepseek-delegate`, `pipeline-router`, and `dsh-delegate-profile` into AGY when present.
 
 See [references/track-map.md](references/track-map.md) for active project roots, readiness status, and reusable lane bootstrap prompts.

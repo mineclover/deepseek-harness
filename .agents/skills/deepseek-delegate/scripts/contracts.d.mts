@@ -98,6 +98,7 @@ export interface HeadlessReceipt {
     readonly baseCommit: string | null;
     readonly headAfter: string | null;
     readonly resumePath?: string;
+    readonly overlay?: string;
     readonly stagedTree?: string;
     readonly commitVerified?: boolean;
     readonly checkoutUnchanged?: boolean;

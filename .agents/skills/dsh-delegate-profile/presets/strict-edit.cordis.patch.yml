@@ -1,0 +1,3 @@
+# Enable the bundled filesystem observation policy for strict read-before-edit enforcement.
+- id: fs-observation-policy
+  disabled: false

@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { lstat, mkdir, mkdtemp, open, readFile, realpath, rm, unlink, writeFile, type FileHandle } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, open, readFile, realpath, rm, stat, unlink, writeFile, type FileHandle } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { parseArgs } from 'node:util'
@@ -27,6 +27,23 @@ function command(executable: string, args: readonly string[], cwd: string, env: 
 
 function git(cwd: string, ...args: string[]): string {
   return command('git', args, cwd, { ...process.env, GIT_OPTIONAL_LOCKS: '0' })
+}
+
+async function resolveOverlayPath(input: string): Promise<string> {
+  const trimmed = input.trim()
+  if (!trimmed) throw new Error('Overlay path must not be empty')
+  let resolved: string
+  try {
+    resolved = await realpath(trimmed)
+  } catch (error: unknown) {
+    if (isErrnoException(error) && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) {
+      throw new Error(`Overlay file not found: ${trimmed}`)
+    }
+    throw error
+  }
+  const info = await stat(resolved)
+  if (!info.isFile()) throw new Error(`Overlay path is not a regular file: ${trimmed}`)
+  return resolved
 }
 
 async function workingTree(checkout: string, baseCommit: string, runDir: string): Promise<{ tree: string; index: string }> {
@@ -267,6 +284,7 @@ async function main(): Promise<void> {
     options: {
       resume: { type: 'string' },
       timeout: { type: 'string' },
+      overlay: { type: 'string' },
       cwd: { type: 'string' },
       'allow-dirty': { type: 'boolean', default: false },
       commit: { type: 'boolean', default: false },
@@ -276,7 +294,7 @@ async function main(): Promise<void> {
     },
   })
   if (positionals.length !== 3) {
-    throw new Error('Usage: node run-headless.mjs <checkout> <task-file> <new-run-dir> [--resume <receipt.json> | --commit] [--read-only [--inspect-changes]] [--allow-dirty] [--allow-path <glob>] [--cwd <dir>] [--timeout <seconds>]')
+    throw new Error('Usage: node run-headless.mjs <checkout> <task-file> <new-run-dir> [--resume <receipt.json> | --commit] [--read-only [--inspect-changes]] [--allow-dirty] [--allow-path <glob>] [--overlay <patch.yml>] [--cwd <dir>] [--timeout <seconds>]')
   }
   const allowPathPatterns = (values['allow-path'] ?? []).map(item => item.trim()).filter(Boolean)
   const allowPathRegexes = allowPathPatterns.map(globToRegExp)
@@ -289,6 +307,7 @@ async function main(): Promise<void> {
   if (values['inspect-changes'] && (!values['read-only'] || values.resume)) {
     throw new Error('--inspect-changes needs a fresh read-only session')
   }
+  const overlayPath = values.overlay === undefined ? undefined : await resolveOverlayPath(values.overlay)
   const permissionMode: PermissionMode = values['read-only'] ? 'read-only' : 'workspace-write'
   const [checkoutArg, taskArg, runArg] = positionals
   const timeoutSeconds = values.timeout === undefined ? undefined : Number(values.timeout)
@@ -367,7 +386,11 @@ async function main(): Promise<void> {
     await save('task.md', workerTask)
     const events = join(runDir, 'events.jsonl')
     const diagnostics = join(runDir, 'stderr.log')
-    const args = ['headless', '--json', '--permission-mode', permissionMode, '--approval-policy', 'never']
+    const args = [
+      'headless',
+      ...(overlayPath ? ['--patch', overlayPath] : []),
+      '--json', '--permission-mode', permissionMode, '--approval-policy', 'never',
+    ]
     if (previous?.sessionId) args.push('--session-id', previous.sessionId)
     args.push('-')
     const execution = await runWorker({
@@ -408,6 +431,7 @@ async function main(): Promise<void> {
       checkout,
       ...(pathsEqual(workingDir, checkout) ? {} : { workingDir }),
       dshHome,
+      ...(overlayPath ? { overlay: overlayPath } : {}),
       permissionMode,
       baseCommit,
       headAfter,

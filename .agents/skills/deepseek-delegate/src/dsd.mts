@@ -1,7 +1,7 @@
 import { spawn, execFile, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFile, mkdir, open, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { parseArgs, promisify } from 'node:util'
@@ -73,7 +73,7 @@ const kinds: readonly TaskKind[] = ['implement', 'review', 'diagnose', 'intake',
 const readOnlyKinds: readonly ReadOnlyTaskKind[] = ['review', 'diagnose', 'intake']
 const usage = `Usage: node dsd.mjs [-P PROJECT] COMMAND [NAME] [options]
   new NAME [--kind implement|review|diagnose|intake|commit] [--provider opencode-go|amr-link] [--model MODEL]
-  run NAME [-C CHECKOUT] [--require-clean] [--allow-path GLOB]... [--timeout SECONDS] [--max-retries N] [--retry-delay SECONDS]
+  run NAME [-C CHECKOUT] [--overlay PATCH_YML] [--require-clean] [--allow-path GLOB]... [--timeout SECONDS] [--max-retries N] [--retry-delay SECONDS]
   status [NAME]
   result NAME
   followup NAME --brief FILE [--timeout SECONDS] [--max-retries N] [--retry-delay SECONDS]
@@ -98,6 +98,23 @@ function isTaskKind(value: string): value is TaskKind {
 
 function isReadOnlyKind(value: TaskKind): value is ReadOnlyTaskKind {
   return readOnlyKinds.some(kind => kind === value)
+}
+
+async function resolveOverlayPath(input: string): Promise<string> {
+  const trimmed = input.trim()
+  if (!trimmed) throw new Error('Overlay path must not be empty')
+  let resolved: string
+  try {
+    resolved = await realpath(trimmed)
+  } catch (error: unknown) {
+    if (isErrnoException(error) && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) {
+      throw new Error(`Overlay file not found: ${trimmed}`)
+    }
+    throw error
+  }
+  const info = await stat(resolved)
+  if (!info.isFile()) throw new Error(`Overlay path is not a regular file: ${trimmed}`)
+  return resolved
 }
 
 function readJson<T>(path: string): Promise<T | undefined> {
@@ -280,8 +297,10 @@ async function isolatedEnvironment(task: string, metadata: TaskMetadata): Promis
   const sourceHome = resolveDshHome(process.env)
   const credential = await resolveCredentialValue(sourceHome, [spec.apiKeyEnv, ...spec.fallbackKeyEnvs], process.env)
   if (!credential) {
+    const setupScript = join(dirname(runner), 'setup-dsh.mjs')
+    const setupGuide = resolve(dirname(runner), '..', 'references', 'setup.md')
     throw new Error(
-      `Set ${spec.apiKeyEnv} in ${join(sourceHome, '.credentials.yaml')}, ${join(sourceHome, '.env')}, or the launching environment`,
+      `Set ${spec.apiKeyEnv} in ${join(sourceHome, '.credentials.yaml')}, ${join(sourceHome, '.env')}, or the launching environment. Setup: node ${setupScript} --mount-agy (guide: ${setupGuide})`,
     )
   }
   return {
@@ -301,6 +320,7 @@ interface LaunchValues {
   allowPaths?: readonly string[]
   brief?: string
   timeout?: string | number
+  overlay?: string
 }
 
 interface LaunchOptions {
@@ -447,6 +467,7 @@ async function launch(
     if (values.cwd) args.push('--cwd', await realpath(values.cwd))
     if (followup && resume) args.push('--resume', resume.path)
     if (values.timeout !== undefined) args.push('--timeout', String(values.timeout))
+    if (values.overlay) args.push('--overlay', values.overlay)
     signal?.throwIfAborted()
     onRun?.(runDir, history.length + 1, metadata)
     const child = spawn(process.execPath, args, { env, stdio: onRun ? 'ignore' : 'inherit' })
@@ -669,6 +690,7 @@ async function main(): Promise<void> {
       model: { type: 'string' },
       brief: { type: 'string' },
       timeout: { type: 'string' },
+      overlay: { type: 'string' },
       'max-retries': { type: 'string' },
       'retry-delay': { type: 'string' },
       batch: { type: 'string' },
@@ -704,9 +726,13 @@ async function main(): Promise<void> {
     || (name && ['usage', 'pack', 'pack-plans', 'lane-tick', 'readiness', 'space-readiness'].includes(command))
     || (values['dry-run'] && !['batch', 'dispatch', 'lane-tick', 'readiness', 'space-readiness'].includes(command))
     || (values['require-clean'] && command !== 'run')
+    || (values.overlay !== undefined && command !== 'run')
     || ((values['allow-path']?.length ?? 0) > 0 && command !== 'run')) {
     throw new Error(usage)
   }
+  const overlayPath = command === 'run' && values.overlay !== undefined
+    ? await resolveOverlayPath(values.overlay)
+    : undefined
   if (command === 'usage') return checkUsage()
   if (command === 'readiness' || command === 'space-readiness') {
     const gptSpaceRoot = values['gpt-space-root']?.trim() || defaultGptSpaceRoot()
@@ -953,6 +979,7 @@ async function main(): Promise<void> {
   const launchValues: LaunchValues = command === 'run'
     ? {
       ...values,
+      ...(overlayPath ? { overlay: overlayPath } : {}),
       checkout: values.checkout ?? project,
       requireClean: Boolean(values['require-clean']),
       allowPaths: values['allow-path'] ?? [],

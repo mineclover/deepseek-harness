@@ -5,7 +5,7 @@ Run commands with `node <skill-dir>/scripts/dsd.mjs`. `-P PROJECT` selects the G
 | Command | Behavior |
 | --- | --- |
 | `new NAME [--kind implement\|review\|diagnose\|intake\|commit] [--provider opencode-go\|amr-link] [--model MODEL]` | Write a brief (`brief-intake.md` for `intake`) and create task-local DSH configuration |
-| `run NAME [-C CHECKOUT] [--require-clean] [--timeout SECONDS] [--max-retries N] [--retry-delay SECONDS]` | Launch a Headless attempt directly on the project's main checkout by default (`--allow-dirty` for `implement`, `--inspect-changes` for read-only kinds; pass `--require-clean` or `-C WORKTREE` to enforce clean-checkout isolation) with automatic retry (default `--max-retries 2`, `--retry-delay 3`) |
+| `run NAME [-C CHECKOUT] [--overlay PATCH_YML] [--require-clean] [--timeout SECONDS] [--max-retries N] [--retry-delay SECONDS]` | Launch a Headless attempt directly on the project's main checkout by default (`--allow-dirty` for `implement`, `--inspect-changes` for read-only kinds; pass `--require-clean` or `-C WORKTREE` to enforce clean-checkout isolation) with automatic retry (default `--max-retries 2`, `--retry-delay 3`); `--overlay` validates and passes a task-specific YAML patch to `dsh --patch` |
 | `status [NAME]` | Read the current state of one task or list the project's tasks |
 | `result NAME` | Print the receipt summary and bounded worker answer |
 | `followup NAME --brief FILE [--timeout SECONDS] [--max-retries N] [--retry-delay SECONDS]` | Continue a recorded implementation or read-only session with automatic retry |
@@ -44,50 +44,11 @@ Keep it outside the worker checkout. Each attempt retains its brief, stdout even
 
 The worker uses task-local DSH and agent homes (`DSH_HOME`, `DSH_AGENTS_HOME`) and a bundled Headless profile. Only the selected provider's credential is read from `$DSH_HOME/.credentials.yaml` (`refs:`), the launch environment, or `$DSH_HOME/.env` (in DSH native precedence order) and supplied to DSH. The profile disables telemetry and optional session and plugin metadata.
 
+Pass `--overlay <patch.yml>` to `run` to apply a task-specific minimal-delta Cordis patch on that invocation only. `dsd.mjs` and `run-headless.mjs` reject a missing, directory, or non-regular overlay before launching `dsh`, then invoke `dsh headless --patch <absolute-overlay> ...`; the attempt receipt records the resolved `overlay` path. Omit `--overlay` for unchanged default behavior, and never edit global `~/.dsh/` for a one-off task. Design and verify overlays with sibling `dsh-delegate-profile` (`node <dsh-delegate-profile-skill-dir>/scripts/verify-overlay.mjs <overlay.yml>`).
+
 ## Host setup and providers
 
-DeepSeek Harness attaches directly to `https://amr-link.open-design.ai/v1` via `@deepseek-ai/dsh-llm-pi-ai/provider` using `openai-completions` and DeepSeek thinking compatibility (`supportsStore: false`, `supportsDeveloperRole: false`, `maxTokensField: max_tokens`, `requiresReasoningContentOnAssistantMessages: true`, `thinkingFormat: deepseek`), alongside `opencode-go`. No external proxy or switcher app is required.
-
-| Provider | Default model | Base URL | Credential reference |
-| --- | --- | --- | --- |
-| `opencode-go` (default) | `deepseek-v4.1-flash` | pi-ai built-in catalog | `OPENCODE_API_KEY` |
-| `amr-link` | `deepseek-v4.1-flash-1214` (`deepseek-v4.1-flash`, `deepseek-v4.1-flash-eco` also pre-declared; Flash-only) | `https://amr-link.open-design.ai/v1` (`DSD_AMR_LINK_BASE_URL` override) | `AMR_LINK_API_KEY` (fallback: `OPENDESIGN_API_KEY`) |
-
-Configure `$DSH_HOME` (`~/.dsh` or `%USERPROFILE%\.dsh`) for `web`, `desktop`, `headless`, and `acp` profiles in one step:
-
-```sh
-node <skill-dir>/scripts/setup-dsh.mjs --mount-agy
-```
-
-Useful flags:
-
-- `--dry-run`: preview files and links without modifying disk
-- `--provider amr-link`: make `amr-link` the default route instead of `opencode-go`
-- `--model <id>`: set the default model ID (custom IDs are added to `amr-link` automatically)
-- `--base-url <url>`: override the AMR Link gateway root
-- `--mount-agy`: create skill links for `deepseek-delegate` (and sibling `pipeline-router` when present) in `~/.agents/skills/` and `~/.gemini/config/skills/` (uses directory junctions on Windows so Administrator elevation is not required)
-
-### Windows setup
-
-1. Install Node.js 22+ and Git for Windows, then install DeepSeek Harness:
-   ```powershell
-   npm install -g @deepseek-ai/dsh@0.3.0-rc.3
-   dsh --version
-   ```
-2. Install or clone the skill (either `npx skills add https://github.com/mineclover/deepseek-harness --skill deepseek-delegate --agent antigravity --global` or clone `mineclover/deepseek-harness` and run `setup-dsh.mjs --mount-agy`):
-   ```powershell
-   node <skill-dir>\scripts\setup-dsh.mjs --mount-agy
-   ```
-3. Add your API key to `%USERPROFILE%\.dsh\.env` (or save it in DSH Web/Desktop Settings, which writes `%USERPROFILE%\.dsh\.credentials.yaml`):
-   ```env
-   AMR_LINK_API_KEY=your-key-here
-   ```
-4. Verify the composed profile:
-   ```powershell
-   dsh --profile headless --dump-config
-   ```
-
-On Windows, `run-headless.mjs` automatically resolves npm/pnpm `dsh.cmd` shims to their underlying Node script when possible to avoid `cmd.exe` quoting limits, and `DSH_BIN` can override the `dsh` path if needed.
+See [setup.md](setup.md) for `setup-dsh.mjs --mount-agy`, provider routing (`opencode-go` default, `amr-link` co-installed), API key precedence, and Windows installation steps.
 
 ## Failures and retries
 

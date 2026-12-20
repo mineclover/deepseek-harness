@@ -5,66 +5,36 @@ description: Delegate scoped implementation, read-only decision intake/refinemen
 
 # DeepSeek Delegate
 
-Use `/deepseek-delegate <task>` (Antigravity, Claude Code) or `$deepseek-delegate <task>` (Codex) when the user wants DeepSeek Harness Headless to do the work.
+Run all commands via `node <skill-dir>/scripts/dsd.mjs` (`<skill-dir>` is this file's directory). Model routing, credentials, and reasoning effort (`max`, Flash-only, never `deepseek-v4-pro`) come from `$DSH_HOME` / `dsh` defaults (`--provider`/`--model` override when needed).
 
-Resolve `<skill-dir>` from the directory containing this `SKILL.md` file. All commands run with Node.js (`node <skill-dir>/scripts/dsd.mjs ...`) on macOS, Linux, and Windows without POSIX-only shell wrappers.
+## Core boundary
 
-By default, tasks route through OpenCode Go (`opencode-go/deepseek-v4.1-flash`, `OPENCODE_API_KEY`). AMR Link (`https://amr-link.open-design.ai/v1`, `openai-completions` with DeepSeek thinking compatibility, `deepseek-v4.1-flash-1214`, `AMR_LINK_API_KEY`) remains co-installed and selectable via `--provider amr-link` or `DSD_PROVIDER=amr-link`. New tasks set the default reasoning effort to `max`. Do not use `deepseek-v4-pro` here; keep DeepSeek strictly in its Flash worker role.
+- DeepSeek V4.1 Flash is a **worker**: gather facts, implement approved designs, and run tests. Never finalize user intent, architecture, or remote pushes unilaterally.
+- Treat `result` output as a claim: inspect the diff and untracked files against scope and run relevant checks yourself before reporting completion.
 
-## Role boundary & decision-intake pipeline
-
-DeepSeek V4.1 Flash operates strictly as the **worker** in the four-role collaboration model:
-
-| Role | Owner | Boundary |
-| --- | --- | --- |
-| Information processing & execution | **DeepSeek V4.1 Flash** | Gather facts, classify requirements, extract evidence, implement approved designs, run tests. Never finalize user intent, goals, or architecture on its own. |
-| Planning & documentation | **Gemini 4 Neon** | Shape options, refine goals, author plans and reports from DeepSeek's structured intake. |
-| Architecture & technical design | **Astra** | Own system structure, boundaries, contracts, dependencies, and technical review. |
-| Decisions | **User** | Approve goals, direction, and key design choices. |
-
-Use `--kind intake` (read-only) for the **decision collection & refinement pipeline**: DeepSeek inspects the target checkout/docs and produces a structured handoff (verified facts with paths, extracted requirements, unknowns/assumptions, and open decisions with options/trade-offs) for Neon, Astra, and the User without making unilateral commitments. Multiple `intake` tasks can also run in parallel via `batch`.
-
-## Human-in-the-loop AGY relay (`pack`, `pack-plans`, `lane-tick`, & `dispatch`)
-
-Because AGY is always operated directly by a human, use `pack`, `pack-plans`, `lane-tick`, and `dispatch` as the clean bridge between automated ACP/DeepSeek runs, File-as-Queue workspaces, and AGY (see [relay-pipeline.md](references/relay-pipeline.md) and the root router [pipeline-router](../pipeline-router/SKILL.md)):
-
-1. **Pack collected context for AGY**: `node <skill-dir>/scripts/dsd.mjs pack --batch ID --target neon|astra|user --output handoff.md` (or `-P PROJECT pack --tasks a,b`). Writes both `handoff.md` (for the human to submit to AGY) and `handoff.json`.
-2. **Pack Fail-Closed File-as-Queue proposals for AGY**: `node <skill-dir>/scripts/dsd.mjs pack-plans --root <queue-root> --target astra --output plan-handoff.md`. Extracts `worker_handoff/plans/*.proposed.json` with exact `approve-plan` commands ready once AGY + User approve.
-3. **Run 1 File-as-Queue lane tick**: `node <skill-dir>/scripts/dsd.mjs lane-tick --root <queue-root> [--lane LANE_AUTO_CONTENT.md] [--dry-run]`. Checks `worker_handoff/PAUSE` first with 0 tokens, then runs 1 atomic lane cycle via DeepSeek V4.1 Flash with automatic retry.
-4. **Check orchestration readiness before onboarding (any input channel)**: `node <skill-dir>/scripts/dsd.mjs readiness --root <repo> [--source <docs>] [--dry-run | --run --target neon -o handoff.md]` (or `--space <alias>` / `--all-spaces` when the input comes from ChatGPT Space) to evaluate the 5 Readiness Gates (see [brief-readiness.md](references/brief-readiness.md)).
-5. **Human + AGY confirm plan/design** and save a `dsd-dispatch-spec/v1` JSON or Markdown file.
-6. **Propagate approved work**:
-   - Batch mode (DeepSeek Headless): `node <skill-dir>/scripts/dsd.mjs dispatch spec.md --mode batch [--dry-run | --execute]`
-   - ACP Hub mode (`deepseek` / `opencode` / `codex`): `node <skill-dir>/scripts/dsd.mjs dispatch spec.md --mode acp --hub-url http://127.0.0.1:4358 [--dry-run]`
-
-## First-time host setup (macOS, Linux, Windows)
-
-To configure DeepSeek Harness (`$DSH_HOME` / `~/.dsh`) directly for `amr-link` + `opencode-go` without third-party proxy tools, and optionally mount `deepseek-delegate` (plus sibling `pipeline-router`) into Antigravity (`~/.agents/skills` and `~/.gemini/config/skills`):
+## Core workflow
 
 ```sh
-node <skill-dir>/scripts/setup-dsh.mjs --mount-agy
+node <skill-dir>/scripts/dsd.mjs -P <project> new <name> --kind implement|review|diagnose|intake|commit
+node <skill-dir>/scripts/dsd.mjs -P <project> run <name> [-C <checkout>] [--overlay <patch.yml>] [--require-clean]
+node <skill-dir>/scripts/dsd.mjs -P <project> result <name>
+node <skill-dir>/scripts/dsd.mjs -P <project> followup <name> --brief <file>
 ```
 
-Store `AMR_LINK_API_KEY` (and optionally `OPENCODE_API_KEY`) in `$DSH_HOME/.env`, `$DSH_HOME/.credentials.yaml`, or the launch environment. See [operations.md](references/operations.md#host-setup-and-providers) for Windows details.
+- `new` writes a brief path; fill goal, allowed files, checks, and acceptance criteria before `run`.
+- `run` defaults to the project's main checkout (`implement`: `workspace-write`, dirty allowed; `review`/`diagnose`/`intake`: `read-only` with `--inspect-changes`), no wall-clock timeout, and automatic retry (`--max-retries 2`). Pass `--require-clean` or `-C <worktree>` for strict isolation.
+- `--overlay <patch.yml>` applies a per-invocation overlay without touching `~/.dsh/`. Design and verify overlays with sibling [dsh-delegate-profile](../dsh-delegate-profile/SKILL.md).
+- For `commit`, stage only authorized files in an isolated checkout whose `.git` sits inside its root.
 
-## Lifecycle
+## Other commands
 
-1. Resolve the requested project and checkout. By default, run directly on the current/main Git checkout (no separate git worktree required unless the user asks for isolation). Keep concurrent `batch` tasks on distinct checkouts because each checkout holds an exclusive lock (`dsh-orchestrate.lock`), and respect the checkout's Git policy.
-2. Pick a task name and kind (`implement`, `review`, `diagnose`, `intake`, or `commit`). Run `node <skill-dir>/scripts/dsd.mjs -P PROJECT new NAME --kind KIND [--provider opencode-go|amr-link] [--model MODEL]`. Fill the returned brief with the goal, allowed files, exact checks, and acceptance criteria. Keep credentials and unnecessary conversation history out of the brief.
-3. Run `node <skill-dir>/scripts/dsd.mjs -P PROJECT run NAME [-C CHECKOUT] [--require-clean]` and wait for the process to exit. When `-C` is omitted, `dsd.mjs` defaults to the project's main checkout root. Fresh `implement` runs default to allowing dirty/untracked files (`--allow-dirty`), and fresh `review`, `diagnose`, and `intake` runs default to read-only dirty-tolerant verification (`--read-only --inspect-changes`, failing if any tracked or untracked file changes). Pass `--require-clean` (or `-C /path/to/worktree`) when strict clean-checkout isolation is requested. `implement` uses `workspace-write`, while `review`, `diagnose`, and `intake` use `read-only`. Set `--timeout SECONDS` only when the task calls for an explicit time limit. On execution failure or premature session termination before completion, `dsd.mjs` automatically retries up to `--max-retries 2` times (resuming the interrupted session when a `sessionId` was recorded, or retrying fresh on startup crash or `--inspect-changes` runs; permanent auth/quota errors, cancellations, explicit timeouts, read-only mutations, and `commit` tasks stop immediately).
-4. Run `node <skill-dir>/scripts/dsd.mjs -P PROJECT result NAME` for a bounded worker report and receipt summary. Treat the report as a claim. Compare the diff and untracked files with the authorized scope, then run the relevant checks yourself before reporting completion.
-5. For a focused revision, use `node <skill-dir>/scripts/dsd.mjs -P PROJECT followup NAME --brief FILE`. It reuses the recorded session, checkout, profile, provider, and permission mode. Keep the prior attempt's evidence.
+- `status [NAME]` / `cancel NAME` / `usage` — inspect progress, stop a run (only when requested), or check quota.
+- `batch MANIFEST [--dry-run]` / `batch-status ID` — up to 128 parallel tasks across distinct checkouts.
+- `pack` / `pack-plans` / `lane-tick` / `readiness` / `dispatch` — AGY handoff packets, File-as-Queue ticks (`PAUSE`-gated), 5-Gate readiness checks, and approved spec propagation ([relay-pipeline.md](references/relay-pipeline.md)).
 
-For the full Korean walkthrough (4-role model, Windows/macOS setup, `intake` → `pack` → AGY → `dispatch` recipes, and troubleshooting), read [usage-guide.md](references/usage-guide.md). For command details, provider routing, TypeScript build, task storage, and diagnostics, read [operations.md](references/operations.md).
+## References (load only when needed)
 
-## Parallel batches
-
-Use `node <skill-dir>/scripts/dsd.mjs batch MANIFEST --dry-run` to review the task graph, then run `node <skill-dir>/scripts/dsd.mjs batch MANIFEST` to dispatch it. A batch accepts up to 128 tasks and runs up to eight DeepSeek Headless attempts at once. Each task in a batch uses a distinct checkout root (per-checkout lock prevents simultaneous runs on the same checkout); `implement` tasks default to `--allow-dirty` and read-only tasks default to `--inspect-changes`. Each dependency needs a completed attempt and a passing gate when configured. For implementation tasks with a gate, `recovery` can run read-only diagnosis, repair in the implementation session, and read-only reevaluation with the same gate. Inspect live queue state with `batch-status ID` and verify the recorded receipts and results. See the [batch manifest and failure behavior](references/operations.md#parallel-batches).
-
-## Local commit requested by the user
-
-Review and stage only the authorized files. Use `new NAME --kind commit` and ask for one commit of the existing staged snapshot. Pass an isolated checkout whose Git directory is inside its root. The runner verifies the exact committed tree, expected parent, and clean worktree. Keep remote publishing with the supervisor unless the user authorizes it. Report the verified commit hash and changed paths.
-
-## Status, quota, and cancellation
-
-Runs have no wall-clock limit by default. Use `status [NAME]` or `batch-status ID` to observe progress and `usage` to check provider quota and readiness. Report inactivity and use `cancel NAME` only when the user requests or approves a stop. Wait for the active run to exit before starting a follow-up. A cancelled or failed task can leave file edits or a local commit, so inspect the checkout before further mutation.
+- First-time setup, providers, API keys, Windows notes: [references/setup.md](references/setup.md) (also printed automatically on missing-credential errors).
+- Command flags, retry/lock internals, batch manifest schema: [references/operations.md](references/operations.md).
+- AGY handoff & dispatch spec contracts: [references/relay-pipeline.md](references/relay-pipeline.md), [references/brief-readiness.md](references/brief-readiness.md), [references/usage-guide.md](references/usage-guide.md).
+- Track selection across the 4-role model: [../pipeline-router/SKILL.md](../pipeline-router/SKILL.md).

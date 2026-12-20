@@ -7,12 +7,13 @@ import { parseArgs } from 'node:util';
 import { DEFAULT_AMR_LINK_BASE_URL, DEFAULT_PROVIDER_ID, buildHeadlessPatchYaml, buildHomePatchYaml, isErrnoException, isWindows, resolveCredentialValue, resolveDshHome, resolveProviderSpec, spawnDshSync, } from './platform.mjs';
 const skillDir = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const routerSkillDir = resolve(skillDir, '..', 'pipeline-router');
+const profileSkillDir = resolve(skillDir, '..', 'dsh-delegate-profile');
 const usage = `Usage: node setup-dsh.mjs [options]
   --provider opencode-go|amr-link   Default model provider (default: opencode-go)
   --model MODEL                     Default model id (default: deepseek-v4.1-flash for opencode-go)
   --base-url URL                    AMR Link base URL (default: ${DEFAULT_AMR_LINK_BASE_URL})
   --dsh-home PATH                   Override DSH_HOME (default: $DSH_HOME or ~/.dsh)
-  --mount-agy                       Link this skill into ~/.agents/skills and ~/.gemini/config/skills
+  --mount-agy                       Link this skill and sibling skills into ~/.agents/skills and ~/.gemini/config/skills
   --skip-verify                     Skip running dsh --profile headless --dump-config
   --dry-run                         Print planned changes without writing files
   -h, --help                        Show help`;
@@ -136,6 +137,9 @@ export async function runSetup(argv = process.argv.slice(2)) {
         ];
         if (existsSync(join(routerSkillDir, 'SKILL.md'))) {
             mountPairs.push([routerSkillDir, join(home, '.agents', 'skills', 'pipeline-router')], [routerSkillDir, join(home, '.gemini', 'config', 'skills', 'pipeline-router')]);
+        }
+        if (existsSync(join(profileSkillDir, 'SKILL.md'))) {
+            mountPairs.push([profileSkillDir, join(home, '.agents', 'skills', 'dsh-delegate-profile')], [profileSkillDir, join(home, '.gemini', 'config', 'skills', 'dsh-delegate-profile')]);
         }
         for (const [sourceDir, target] of mountPairs) {
             mounts.push(await mountSkill(sourceDir, target, values['dry-run']));
