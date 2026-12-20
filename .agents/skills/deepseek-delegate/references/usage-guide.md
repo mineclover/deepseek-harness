@@ -31,7 +31,7 @@
 
 ## 2. 최초 환경 세팅 (CC Switch 불필요)
 
-DeepSeek Harness(`dsh`)는 `@deepseek-ai/dsh-llm-pi-ai/provider`를 통해 `https://amr-link.open-design.ai/v1`에 직접 연결됩니다. 별도의 프록시나 스위처 앱을 설치하지 않아도 `amr-link`(기본)와 `opencode-go`(보조)가 함께 동작합니다.
+DeepSeek Harness(`dsh`)는 `@deepseek-ai/dsh-llm-pi-ai/provider`를 통해 OpenCode Go와 `https://amr-link.open-design.ai/v1`에 직접 연결됩니다. 별도의 프록시나 스위처 앱을 설치하지 않아도 `opencode-go`(기본)와 `amr-link`(보조)가 함께 동작합니다.
 
 ### macOS / Linux
 
@@ -61,9 +61,9 @@ node deepseek-harness\.agents\skills\deepseek-delegate\scripts\setup-dsh.mjs --m
 `$DSH_HOME/.env` (macOS/Linux: `~/.dsh/.env`, Windows: `%USERPROFILE%\.dsh\.env`)에 필요한 키를 등록합니다. DSH Web/Desktop 설정 화면에서 저장한 `$DSH_HOME/.credentials.yaml`의 `refs:` 항목도 자동 인식합니다.
 
 ```env
-AMR_LINK_API_KEY=여기에_AMR_LINK_키_입력
-# 선택: OpenCode Go 병행 시
 OPENCODE_API_KEY=여기에_OPENCODE_키_입력
+# 선택: AMR Link 병행 시
+AMR_LINK_API_KEY=여기에_AMR_LINK_키_입력
 ```
 
 조회 우선순위는 DSH 네이티브와 동일합니다: `$DSH_HOME/.credentials.yaml` (`refs`) → 실행 환경변수 → `$DSH_HOME/.env`.
@@ -72,8 +72,8 @@ OPENCODE_API_KEY=여기에_OPENCODE_키_입력
 
 | 프로바이더 | 기본 모델 | 사전 등록 모델 | 비고 |
 | --- | --- | --- | --- |
-| `amr-link` (기본) | `deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash-1214` (32K 출력, 텍스트+이미지), `deepseek-v4.1-flash` (128K), `deepseek-v4.1-flash-eco` (128K) | Flash 전용 (`deepseek-v4-pro` 미등록) |
-| `opencode-go` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` (서버 측 1214 매핑) | `--provider opencode-go` 또는 `DSD_PROVIDER=opencode-go`로 전환 |
+| `opencode-go` (기본) | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` (서버 측 1214 매핑) | 기본 우선 라우트 (`OPENCODE_API_KEY`) |
+| `amr-link` | `deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash-1214` (32K 출력, 텍스트+이미지), `deepseek-v4.1-flash` (128K), `deepseek-v4.1-flash-eco` (128K) | Flash 전용 (`deepseek-v4-pro` 미등록); `--provider amr-link` 또는 `DSD_PROVIDER=amr-link`로 전환 |
 
 적용 확인:
 

@@ -75,8 +75,8 @@ Targets:
     {
       "id": "intake-api",
       "kind": "intake",
-      "provider": "amr-link",
-      "model": "amr-link/deepseek-v4.1-flash-1214",
+      "provider": "opencode-go",
+      "model": "opencode-go/deepseek-v4.1-flash",
       "state": "completed",
       "checkout": "/abs/path/to/checkout",
       "baseCommit": "abc1234",
@@ -112,8 +112,8 @@ After the human and AGY finalize the plan or architecture, save the approved dis
       "project": "/abs/path/to/repo",
       "checkout": "/abs/path/to/worktree-adapter",
       "kind": "implement",
-      "provider": "amr-link",
-      "model": "deepseek-v4.1-flash-1214",
+      "provider": "opencode-go",
+      "model": "deepseek-v4.1-flash",
       "goal": "Implement token rotation in packages/auth.",
       "allowedChanges": ["packages/auth/src/**"],
       "checks": ["pnpm --filter @org/auth test"],
@@ -151,4 +151,4 @@ After the human and AGY finalize the plan or architecture, save the approved dis
 
 - **Human-in-the-loop AGY boundary**: `dsd.mjs` never automates or drives AGY sessions. It only generates portable packets for the human and dispatches human-approved specs.
 - **Zero secret leakage**: Neither `pack` nor `dispatch` embeds API keys, `.env` files, or Hub tokens into packets, briefs, or manifests.
-- **Flash-only DeepSeek default**: All generated DeepSeek tasks default to `amr-link/deepseek-v4.1-flash-1214` (or `opencode-go/deepseek-v4.1-flash` when explicitly selected).
+- **Flash-only DeepSeek default**: All generated DeepSeek tasks default to `opencode-go/deepseek-v4.1-flash` (or `amr-link/deepseek-v4.1-flash-1214` when explicitly selected).

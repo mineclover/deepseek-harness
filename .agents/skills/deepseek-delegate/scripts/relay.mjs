@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { batchId, batchStatus, validateBatch } from './batch.mjs';
 import { DISPATCH_SCHEMA, HANDOFF_SCHEMA, } from './contracts.mjs';
-import { isErrnoException, resolveProviderSpec } from './platform.mjs';
+import { DEFAULT_PROVIDER_ID, PROVIDERS, isErrnoException, resolveProviderSpec } from './platform.mjs';
 export { DISPATCH_SCHEMA, HANDOFF_SCHEMA };
 const TARGET_GUIDANCE = {
     neon: {
@@ -73,8 +73,8 @@ async function loadEntryFromRunDir({ id, kind, provider, model, state, runDir, r
     return {
         id,
         kind: kind ?? 'intake',
-        provider: provider ?? model?.split('/')[0] ?? 'amr-link',
-        model: model ?? 'amr-link/deepseek-v4.1-flash-1214',
+        provider: provider ?? model?.split('/')[0] ?? DEFAULT_PROVIDER_ID,
+        model: model ?? `${DEFAULT_PROVIDER_ID}/${PROVIDERS[DEFAULT_PROVIDER_ID].defaultModel}`,
         state: resolvedState,
         ...(reason ? { reason } : {}),
         checkout: receipt?.checkout ?? null,

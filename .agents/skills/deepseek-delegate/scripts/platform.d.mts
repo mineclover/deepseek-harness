@@ -1,6 +1,6 @@
 import { type ChildProcess, type SpawnOptions, type SpawnSyncOptionsWithStringEncoding, type SpawnSyncReturns } from 'node:child_process';
-import { DEFAULT_AMR_LINK_BASE_URL, type CredentialResolution, type ProviderId, type ProviderKeyEnv, type ProviderSpec, type ResolvedCommand, type ResolvedProviderRoute } from './contracts.mjs';
-export { DEFAULT_AMR_LINK_BASE_URL };
+import { DEFAULT_AMR_LINK_BASE_URL, DEFAULT_PROVIDER_ID, type CredentialResolution, type ProviderId, type ProviderKeyEnv, type ProviderSpec, type ResolvedCommand, type ResolvedProviderRoute } from './contracts.mjs';
+export { DEFAULT_AMR_LINK_BASE_URL, DEFAULT_PROVIDER_ID };
 export declare const isWindows: boolean;
 export declare const PROVIDERS: Readonly<Record<ProviderId, ProviderSpec>>;
 export declare const ALL_PROVIDER_KEY_ENVS: readonly ProviderKeyEnv[];

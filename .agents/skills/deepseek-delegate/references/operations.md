@@ -4,7 +4,7 @@ Run commands with `node <skill-dir>/scripts/dsd.mjs`. `-P PROJECT` selects the G
 
 | Command | Behavior |
 | --- | --- |
-| `new NAME [--kind implement\|review\|diagnose\|intake\|commit] [--provider amr-link\|opencode-go] [--model MODEL]` | Write a brief (`brief-intake.md` for `intake`) and create task-local DSH configuration |
+| `new NAME [--kind implement\|review\|diagnose\|intake\|commit] [--provider opencode-go\|amr-link] [--model MODEL]` | Write a brief (`brief-intake.md` for `intake`) and create task-local DSH configuration |
 | `run NAME [-C CHECKOUT] [--require-clean] [--timeout SECONDS] [--max-retries N] [--retry-delay SECONDS]` | Launch a Headless attempt directly on the project's main checkout by default (`--allow-dirty` for `implement`, `--inspect-changes` for read-only kinds; pass `--require-clean` or `-C WORKTREE` to enforce clean-checkout isolation) with automatic retry (default `--max-retries 2`, `--retry-delay 3`) |
 | `status [NAME]` | Read the current state of one task or list the project's tasks |
 | `result NAME` | Print the receipt summary and bounded worker answer |
@@ -50,8 +50,8 @@ DeepSeek Harness attaches directly to `https://amr-link.open-design.ai/v1` via `
 
 | Provider | Default model | Base URL | Credential reference |
 | --- | --- | --- | --- |
-| `amr-link` (default) | `deepseek-v4.1-flash-1214` (`deepseek-v4.1-flash`, `deepseek-v4.1-flash-eco` also pre-declared; Flash-only) | `https://amr-link.open-design.ai/v1` (`DSD_AMR_LINK_BASE_URL` override) | `AMR_LINK_API_KEY` (fallback: `OPENDESIGN_API_KEY`) |
-| `opencode-go` | `deepseek-v4.1-flash` | pi-ai built-in catalog | `OPENCODE_API_KEY` |
+| `opencode-go` (default) | `deepseek-v4.1-flash` | pi-ai built-in catalog | `OPENCODE_API_KEY` |
+| `amr-link` | `deepseek-v4.1-flash-1214` (`deepseek-v4.1-flash`, `deepseek-v4.1-flash-eco` also pre-declared; Flash-only) | `https://amr-link.open-design.ai/v1` (`DSD_AMR_LINK_BASE_URL` override) | `AMR_LINK_API_KEY` (fallback: `OPENDESIGN_API_KEY`) |
 
 Configure `$DSH_HOME` (`~/.dsh` or `%USERPROFILE%\.dsh`) for `web`, `desktop`, `headless`, and `acp` profiles in one step:
 
@@ -62,7 +62,7 @@ node <skill-dir>/scripts/setup-dsh.mjs --mount-agy
 Useful flags:
 
 - `--dry-run`: preview files and links without modifying disk
-- `--provider opencode-go`: make `opencode-go` the default route instead of `amr-link`
+- `--provider amr-link`: make `amr-link` the default route instead of `opencode-go`
 - `--model <id>`: set the default model ID (custom IDs are added to `amr-link` automatically)
 - `--base-url <url>`: override the AMR Link gateway root
 - `--mount-agy`: create skill links for `deepseek-delegate` (and sibling `pipeline-router` when present) in `~/.agents/skills/` and `~/.gemini/config/skills/` (uses directory junctions on Windows so Administrator elevation is not required)
@@ -113,8 +113,8 @@ Use one trusted JSON manifest. Resolve paths relative to the manifest or pass ab
       "checkout": "/path/to/streaming-checkout",
       "brief": "streaming.md",
       "kind": "review",
-      "provider": "amr-link",
-      "model": "deepseek-v4.1-flash-1214",
+      "provider": "opencode-go",
+      "model": "deepseek-v4.1-flash",
       "timeout": 150,
       "gate": ["node", "/path/to/check-streaming.mjs"]
     },

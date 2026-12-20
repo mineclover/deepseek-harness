@@ -4,12 +4,12 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { DEFAULT_AMR_LINK_BASE_URL, buildHeadlessPatchYaml, buildHomePatchYaml, isErrnoException, isWindows, resolveCredentialValue, resolveDshHome, resolveProviderSpec, spawnDshSync, } from './platform.mjs';
+import { DEFAULT_AMR_LINK_BASE_URL, DEFAULT_PROVIDER_ID, buildHeadlessPatchYaml, buildHomePatchYaml, isErrnoException, isWindows, resolveCredentialValue, resolveDshHome, resolveProviderSpec, spawnDshSync, } from './platform.mjs';
 const skillDir = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const routerSkillDir = resolve(skillDir, '..', 'pipeline-router');
 const usage = `Usage: node setup-dsh.mjs [options]
-  --provider amr-link|opencode-go   Default model provider (default: amr-link)
-  --model MODEL                     Default model id (default: deepseek-v4.1-flash-1214 for amr-link)
+  --provider opencode-go|amr-link   Default model provider (default: opencode-go)
+  --model MODEL                     Default model id (default: deepseek-v4.1-flash for opencode-go)
   --base-url URL                    AMR Link base URL (default: ${DEFAULT_AMR_LINK_BASE_URL})
   --dsh-home PATH                   Override DSH_HOME (default: $DSH_HOME or ~/.dsh)
   --mount-agy                       Link this skill into ~/.agents/skills and ~/.gemini/config/skills
@@ -98,7 +98,7 @@ export async function runSetup(argv = process.argv.slice(2)) {
     const { values } = parseArgs({
         args: argv,
         options: {
-            provider: { type: 'string', default: 'amr-link' },
+            provider: { type: 'string', default: DEFAULT_PROVIDER_ID },
             model: { type: 'string' },
             'base-url': { type: 'string', default: DEFAULT_AMR_LINK_BASE_URL },
             'dsh-home': { type: 'string' },

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import { batchCapacity, batchConcurrency, batchStatus, readBatch, runBatch } from './batch.mjs';
 import { reportHeadless } from './headless-reports.mjs';
-import { ALL_PROVIDER_KEY_ENVS, DEFAULT_AMR_LINK_BASE_URL, PROVIDERS, buildHeadlessPatchYaml, buildHomePatchYaml, defaultStateRoot, isErrnoException, isProcessMatching, isProviderId, resolveCredentialValue, resolveDshHome, resolveProviderSpec, safeBaseEnv, } from './platform.mjs';
+import { ALL_PROVIDER_KEY_ENVS, DEFAULT_AMR_LINK_BASE_URL, DEFAULT_PROVIDER_ID, PROVIDERS, buildHeadlessPatchYaml, buildHomePatchYaml, defaultStateRoot, isErrnoException, isProcessMatching, isProviderId, resolveCredentialValue, resolveDshHome, resolveProviderSpec, safeBaseEnv, } from './platform.mjs';
 import { buildHandoffPacket, collectBatchEntries, collectProposedPlanEntries, collectTaskEntries, inspectLaneTick, materializeBatchDispatch, parseDispatchSpecText, propagateToAcpHub, writeHandoffPacket, } from './relay.mjs';
 import { buildRetryContinuationBrief, classifyRetryDecision, parseRetryPolicy, retryBackoffMs, } from './retry.mjs';
 import { defaultGptSpaceRoot, findSpaceCatalogEntry, inspectAllSpaces, inspectSpaceReadiness, inspectWorkspaceReadiness, renderReadinessBrief, renderSpaceReadinessMatrix, } from './space-readiness.mjs';
@@ -15,7 +15,7 @@ const runner = fileURLToPath(new URL('./run-headless.mjs', import.meta.url));
 const kinds = ['implement', 'review', 'diagnose', 'intake', 'commit'];
 const readOnlyKinds = ['review', 'diagnose', 'intake'];
 const usage = `Usage: node dsd.mjs [-P PROJECT] COMMAND [NAME] [options]
-  new NAME [--kind implement|review|diagnose|intake|commit] [--provider amr-link|opencode-go] [--model MODEL]
+  new NAME [--kind implement|review|diagnose|intake|commit] [--provider opencode-go|amr-link] [--model MODEL]
   run NAME [-C CHECKOUT] [--require-clean] [--allow-path GLOB]... [--timeout SECONDS] [--max-retries N] [--retry-delay SECONDS]
   status [NAME]
   result NAME
@@ -24,7 +24,7 @@ const usage = `Usage: node dsd.mjs [-P PROJECT] COMMAND [NAME] [options]
   usage
   pack (--batch ID | --tasks A,B) [--target neon|astra|user] [--title TEXT] [--output FILE] [--json]
   pack-plans --root DIR [--handoff-dir DIR] [--plan PLAN_ID] [--target astra|neon|user] [--title TEXT] [--output FILE] [--json]
-  lane-tick --root DIR [--lane FILE] [--handoff-dir DIR] [--provider amr-link|opencode-go] [--model MODEL] [--timeout SECONDS] [--max-retries N] [--retry-delay SECONDS] [--dry-run]
+  lane-tick --root DIR [--lane FILE] [--handoff-dir DIR] [--provider opencode-go|amr-link] [--model MODEL] [--timeout SECONDS] [--max-retries N] [--retry-delay SECONDS] [--dry-run]
   readiness (--root DIR [--source A,B] | --space ALIAS | --all-spaces) [--handoff-dir DIR] [--gpt-space-root DIR] [--run] [--target neon|astra|user] [--output FILE] [--dry-run] [--json]
   dispatch SPEC_FILE [--mode batch|acp] [--out-dir DIR] [--execute] [--dry-run] [--hub-url URL] [--token-file FILE]
   batch MANIFEST [--dry-run]
@@ -164,7 +164,7 @@ async function status(task, result = false) {
     const details = {
         name: basename(task),
         kind: metadata.kind,
-        provider: metadata.provider ?? metadata.model?.split('/')[0] ?? 'amr-link',
+        provider: metadata.provider ?? metadata.model?.split('/')[0] ?? DEFAULT_PROVIDER_ID,
         model: metadata.model,
         state,
     };
@@ -209,7 +209,7 @@ async function list(project) {
     }
 }
 async function isolatedEnvironment(task, metadata) {
-    const providerId = metadata.provider || metadata.model?.split('/')[0] || 'amr-link';
+    const providerId = metadata.provider || metadata.model?.split('/')[0] || DEFAULT_PROVIDER_ID;
     if (!isProviderId(providerId))
         throw new Error(`Unsupported task provider "${providerId}"`);
     const spec = PROVIDERS[providerId];

@@ -119,7 +119,7 @@ test('dsd.mjs run automatically resumes premature session exits, retries startup
     await mkdir(repo)
     await mkdir(bin)
     await mkdir(dshHome)
-    await writeFile(join(dshHome, '.env'), 'AMR_LINK_API_KEY=sk-test-retry\n')
+    await writeFile(join(dshHome, '.env'), 'OPENCODE_API_KEY=sk-test-retry\n')
 
     const git = (...args) => exec('git', ['-C', repo, ...args])
     await git('init', '--quiet')

@@ -32,7 +32,7 @@ import {
   type RelayTarget,
   type TaskMetadata,
 } from './contracts.mjs'
-import { isErrnoException, resolveProviderSpec } from './platform.mjs'
+import { DEFAULT_PROVIDER_ID, PROVIDERS, isErrnoException, resolveProviderSpec } from './platform.mjs'
 
 export { DISPATCH_SCHEMA, HANDOFF_SCHEMA }
 
@@ -131,8 +131,8 @@ async function loadEntryFromRunDir({
   return {
     id,
     kind: kind ?? 'intake',
-    provider: provider ?? model?.split('/')[0] ?? 'amr-link',
-    model: model ?? 'amr-link/deepseek-v4.1-flash-1214',
+    provider: provider ?? model?.split('/')[0] ?? DEFAULT_PROVIDER_ID,
+    model: model ?? `${DEFAULT_PROVIDER_ID}/${PROVIDERS[DEFAULT_PROVIDER_ID].defaultModel}`,
     state: resolvedState,
     ...(reason ? { reason } : {}),
     checkout: receipt?.checkout ?? null,

@@ -14,6 +14,7 @@ import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'no
 import { parseEnv } from 'node:util'
 import {
   DEFAULT_AMR_LINK_BASE_URL,
+  DEFAULT_PROVIDER_ID,
   type CredentialResolution,
   type ProviderId,
   type ProviderKeyEnv,
@@ -22,7 +23,7 @@ import {
   type ResolvedProviderRoute,
 } from './contracts.mjs'
 
-export { DEFAULT_AMR_LINK_BASE_URL }
+export { DEFAULT_AMR_LINK_BASE_URL, DEFAULT_PROVIDER_ID }
 
 export const isWindows: boolean = process.platform === 'win32'
 
@@ -59,7 +60,7 @@ export function isProviderId(value: string): value is ProviderId {
 }
 
 export function resolveProviderSpec(providerName?: string, modelName?: string): ResolvedProviderRoute {
-  const providerId = (providerName || process.env.DSD_PROVIDER || 'amr-link').trim()
+  const providerId = (providerName || process.env.DSD_PROVIDER || DEFAULT_PROVIDER_ID).trim()
   if (!isProviderId(providerId)) {
     throw new Error(`Unsupported provider "${providerId}". Choose from: ${Object.keys(PROVIDERS).join(', ')}`)
   }

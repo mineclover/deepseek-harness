@@ -4,8 +4,8 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseEnv } from 'node:util';
-import { DEFAULT_AMR_LINK_BASE_URL, } from './contracts.mjs';
-export { DEFAULT_AMR_LINK_BASE_URL };
+import { DEFAULT_AMR_LINK_BASE_URL, DEFAULT_PROVIDER_ID, } from './contracts.mjs';
+export { DEFAULT_AMR_LINK_BASE_URL, DEFAULT_PROVIDER_ID };
 export const isWindows = process.platform === 'win32';
 export const PROVIDERS = {
     'amr-link': {
@@ -36,7 +36,7 @@ export function isProviderId(value) {
     return Object.hasOwn(PROVIDERS, value);
 }
 export function resolveProviderSpec(providerName, modelName) {
-    const providerId = (providerName || process.env.DSD_PROVIDER || 'amr-link').trim();
+    const providerId = (providerName || process.env.DSD_PROVIDER || DEFAULT_PROVIDER_ID).trim();
     if (!isProviderId(providerId)) {
         throw new Error(`Unsupported provider "${providerId}". Choose from: ${Object.keys(PROVIDERS).join(', ')}`);
     }

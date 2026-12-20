@@ -123,15 +123,15 @@ test('parseDispatchSpecText extracts dsd-dispatch-spec/v1 from Markdown and mate
     const spec = parseDispatchSpecText(markdown)
     assert.equal(spec.id, 'rollout-01')
     assert.equal(spec.tasks.length, 2)
-    assert.equal(spec.tasks[0].provider, 'amr-link')
-    assert.equal(spec.tasks[0].model, 'deepseek-v4.1-flash-1214')
+    assert.equal(spec.tasks[0].provider, 'opencode-go')
+    assert.equal(spec.tasks[0].model, 'deepseek-v4.1-flash')
 
     const outDir = join(root, 'staged')
     const staged = await materializeBatchDispatch({ spec, specDir: root, outDir, dryRun: false })
     assert.equal(staged.briefCount, 2)
     const manifest = JSON.parse(await readFile(staged.manifestPath, 'utf8'))
     assert.equal(manifest.id, 'rollout-01')
-    assert.equal(manifest.tasks[0].model, 'deepseek-v4.1-flash-1214')
+    assert.equal(manifest.tasks[0].model, 'deepseek-v4.1-flash')
     const briefText = await readFile(manifest.tasks[0].brief, 'utf8')
     assert.match(briefText, /Use Flash-only worker with explicit test gate\./)
     assert.match(briefText, /Add token rotation helper\./)
@@ -161,7 +161,7 @@ test('propagateToAcpHub creates idempotent runs, waits for online, and submits t
       return res.end(JSON.stringify({
         runId: '00000000-0000-4000-8000-000000000001',
         connection: pollCount >= 2 ? 'online' : 'starting',
-        model: 'amr-link/deepseek-v4.1-flash-1214',
+        model: 'opencode-go/deepseek-v4.1-flash',
       }))
     }
     if (req.method === 'POST' && req.url === '/v1/runs/00000000-0000-4000-8000-000000000001/turns') {
@@ -203,7 +203,7 @@ test('propagateToAcpHub creates idempotent runs, waits for online, and submits t
     assert.equal(live.dispatched.length, 1)
     assert.equal(live.dispatched[0].runId, '00000000-0000-4000-8000-000000000001')
     assert.equal(live.dispatched[0].turnId, '00000000-0000-4000-8000-000000000002')
-    assert.equal(live.dispatched[0].model, 'amr-link/deepseek-v4.1-flash-1214')
+    assert.equal(live.dispatched[0].model, 'opencode-go/deepseek-v4.1-flash')
     assert.equal(calls.at(-1).body.clientRequestId, 'dispatch-acp-sync-check-boundary-turn')
     assert.match(calls.at(-1).body.text, /Verify module boundaries\./)
   } finally {
@@ -226,7 +226,7 @@ test('lane-tick short-circuits on PAUSE with 0 tokens and builds a 1-tick brief 
     const dryJson = JSON.parse(dry.stdout)
     assert.equal(dryJson.status, 'dry-run')
     assert.equal(dryJson.laneName, 'LANE_AUTO_CONTENT.md')
-    assert.equal(dryJson.model, 'amr-link/deepseek-v4.1-flash-1214')
+    assert.equal(dryJson.model, 'opencode-go/deepseek-v4.1-flash')
     assert.match(dryJson.brief, /LANE_AUTO_CONTENT\.md/)
     assert.match(dryJson.brief, /worker-handoff\.mjs/)
 

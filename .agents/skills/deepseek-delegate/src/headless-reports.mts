@@ -3,6 +3,7 @@ import { createConnection } from 'node:net'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { HeadlessReportFrame, HeadlessReportMetadata, HeadlessReporter } from './contracts.mjs'
+import { DEFAULT_PROVIDER_ID, PROVIDERS } from './platform.mjs'
 
 const safeLabel = (value: unknown): value is string => typeof value === 'string' && /^[a-z0-9_.:/#-]{1,128}$/i.test(value)
 const nativeComplete = new Set(['completed', 'failed'])
@@ -74,7 +75,7 @@ export function reportHeadless(
     }
     socket.write(JSON.stringify(frame) + '\n')
   }
-  send({ type: 'begin', agent: 'deepseek', model: metadata.model || 'amr-link/deepseek-v4.1-flash-1214', ...metadata })
+  send({ type: 'begin', agent: 'deepseek', model: metadata.model || `${DEFAULT_PROVIDER_ID}/${PROVIDERS[DEFAULT_PROVIDER_ID].defaultModel}`, ...metadata })
   const ingest = headlessEvents(send)
   async function drain(): Promise<void> {
     const file = await open(join(directory, 'events.jsonl'), 'r').catch(() => null)

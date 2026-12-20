@@ -13,6 +13,8 @@ export declare const DISPATCH_SCHEMA: 'dsd-dispatch-spec/v1';
 export declare const DEFAULT_AMR_LINK_BASE_URL: 'https://amr-link.open-design.ai/v1';
 /** Supported DeepSeek Harness model provider identifiers. */
 export type ProviderId = 'amr-link' | 'opencode-go';
+/** Default DeepSeek Harness model provider identifier when none is explicitly requested. */
+export declare const DEFAULT_PROVIDER_ID: ProviderId;
 /** Supported credential environment variable names for provider routes. */
 export type ProviderKeyEnv = 'AMR_LINK_API_KEY' | 'OPENDESIGN_API_KEY' | 'OPENCODE_API_KEY';
 /** Static metadata describing one supported provider route. */
