@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setImmediate as tick } from 'node:timers/promises'
 import test from 'node:test'
-import { batchStatus, runBatch, scheduleBatch, validateBatch } from '../scripts/batch.mjs'
+import { batchStatus, readBatch, runBatch, scheduleBatch, validateBatch } from '../scripts/batch.mjs'
 
 function task(id, dependsOn = []) {
   return { id, dependsOn, project: 'repo', checkout: id, brief: id + '.md' }
@@ -203,4 +204,60 @@ test('requires an implementation gate, complete briefs, and a retry limit within
   assert.throws(() => batch(recoverable(4)), /integer from 1 to 3/)
   assert.throws(() => batch(recoverable(0)), /integer from 1 to 3/)
   assert.throws(() => batch({ ...input, recovery: { ...input.recovery, reevaluate: '' } }), /brief paths/)
+})
+
+test('shared checkout tasks serialize via per-checkout mutex while distinct checkouts run concurrently', async () => {
+  const batch = validateBatch({
+    id: 'shared-mutex',
+    tasks: [
+      { id: 'main-a', project: 'repo', checkout: 'main', brief: 'a.md', kind: 'implement', allowPaths: ['a.json'] },
+      { id: 'main-b', project: 'repo', checkout: 'main', brief: 'b.md', kind: 'implement', allowPaths: ['b.json'] },
+      { id: 'other-c', project: 'repo', checkout: 'other', brief: 'c.md', kind: 'implement', allowPaths: ['c.json'] },
+    ],
+  })
+  assert.deepEqual(batch.tasks[0].allowPaths, ['a.json'])
+  assert.throws(
+    () => validateBatch({ id: 'bad-allow', tasks: [{ ...task('x'), allowPaths: [''] }] }),
+    /Invalid allowPaths/,
+  )
+
+  let mainActive = 0
+  let mainPeak = 0
+  let globalActive = 0
+  let globalPeak = 0
+  const report = await scheduleBatch(batch, async spec => {
+    globalPeak = Math.max(globalPeak, ++globalActive)
+    if (spec.checkout === 'main') mainPeak = Math.max(mainPeak, ++mainActive)
+    await new Promise(resolve => setTimeout(resolve, 15))
+    if (spec.checkout === 'main') mainActive--
+    globalActive--
+    return { state: 'passed' }
+  })
+  assert.equal(report.state, 'passed')
+  assert.equal(mainPeak, 1)
+  assert.equal(globalPeak, 2)
+})
+
+test('readBatch accepts multiple tasks sharing one Git checkout root', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'deepseek-batch-shared-'))
+  try {
+    execFileSync('git', ['init', '-q'], { cwd: root })
+    const briefA = join(root, 'a.md')
+    const briefB = join(root, 'b.md')
+    const manifestPath = join(root, 'batch.json')
+    await writeFile(briefA, 'Task A\n')
+    await writeFile(briefB, 'Task B\n')
+    await writeFile(manifestPath, JSON.stringify({
+      id: 'shared-read',
+      tasks: [
+        { id: 'a', project: '.', checkout: '.', brief: 'a.md', kind: 'implement', allowPaths: ['a.txt'] },
+        { id: 'b', project: '.', checkout: '.', brief: 'b.md', kind: 'implement', allowPaths: ['b.txt'] },
+      ],
+    }))
+    const batch = await readBatch(manifestPath, async dir => execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: dir, encoding: 'utf8' }).trim())
+    assert.equal(batch.tasks.length, 2)
+    assert.equal(batch.tasks[0].checkout, batch.tasks[1].checkout)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

@@ -178,9 +178,11 @@ export interface BatchTaskSpec {
     model?: string;
     dependsOn: string[];
     timeout?: number;
+    overlay?: string;
     maxRetries?: number;
     retryDelay?: number;
     gate?: string[];
+    allowPaths?: string[];
     recovery?: BatchRecoveryPolicy;
 }
 /** Validated batch manifest accepted by `scheduleBatch` and `runBatch`. */

@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
-import { batchCapacity, batchConcurrency, batchStatus, readBatch, runBatch } from './batch.mjs';
+import { batchCapacity, batchConcurrency, batchStatus, readBatch, resolveOverlayPath, runBatch } from './batch.mjs';
 import { reportHeadless } from './headless-reports.mjs';
 import { ALL_PROVIDER_KEY_ENVS, DEFAULT_AMR_LINK_BASE_URL, DEFAULT_PROVIDER_ID, PROVIDERS, buildHeadlessPatchYaml, buildHomePatchYaml, defaultStateRoot, isErrnoException, isProcessMatching, isProviderId, resolveCredentialValue, resolveDshHome, resolveProviderSpec, safeBaseEnv, } from './platform.mjs';
 import { buildHandoffPacket, collectBatchEntries, collectProposedPlanEntries, collectTaskEntries, inspectLaneTick, materializeBatchDispatch, parseDispatchSpecText, propagateToAcpHub, writeHandoffPacket, } from './relay.mjs';
@@ -38,25 +38,6 @@ function isTaskKind(value) {
 }
 function isReadOnlyKind(value) {
     return readOnlyKinds.some(kind => kind === value);
-}
-async function resolveOverlayPath(input) {
-    const trimmed = input.trim();
-    if (!trimmed)
-        throw new Error('Overlay path must not be empty');
-    let resolved;
-    try {
-        resolved = await realpath(trimmed);
-    }
-    catch (error) {
-        if (isErrnoException(error) && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) {
-            throw new Error(`Overlay file not found: ${trimmed}`);
-        }
-        throw error;
-    }
-    const info = await stat(resolved);
-    if (!info.isFile())
-        throw new Error(`Overlay path is not a regular file: ${trimmed}`);
-    return resolved;
 }
 function readJson(path) {
     return readFile(path, 'utf8').then((text) => JSON.parse(text)).catch((error) => {
@@ -469,7 +450,14 @@ async function executeBatchStage(batch, spec, signal, { stage, retry, diagnosis,
     let result;
     const retryPolicy = parseRetryPolicy(spec.maxRetries, spec.retryDelay);
     try {
-        const outcome = await launchWithRetry(task, { checkout: spec.checkout, brief, timeout: spec.timeout }, followup, retryPolicy, {
+        const overlay = spec.overlay ? await resolveOverlayPath(spec.overlay) : undefined;
+        const outcome = await launchWithRetry(task, {
+            checkout: spec.checkout,
+            brief,
+            timeout: spec.timeout,
+            ...(overlay ? { overlay } : {}),
+            ...((initial || followup) && spec.allowPaths?.length ? { allowPaths: spec.allowPaths } : {}),
+        }, followup, retryPolicy, {
             signal,
             inspectChanges,
             onRun(directoryPath, attempt, metadata) {

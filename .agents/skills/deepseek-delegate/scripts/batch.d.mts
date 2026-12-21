@@ -3,6 +3,7 @@ export declare const batchCapacity = 128;
 export declare const batchConcurrency = 8;
 export declare function batchId(value: unknown): string;
 export declare function validateBatch(manifest: unknown): BatchManifest;
+export declare function resolveOverlayPath(input: string, baseDir?: string): Promise<string>;
 export declare function readBatch(path: string, repositoryRoot: (dir: string) => Promise<string>): Promise<BatchManifest>;
 export declare function batchStatus(root: string, id: string): Promise<BatchReport>;
 export type BatchStageExecutor = (task: BatchTaskSpec, phase: BatchStagePhase) => Promise<BatchStageOutcome>;

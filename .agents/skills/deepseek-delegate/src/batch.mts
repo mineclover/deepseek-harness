@@ -1,4 +1,4 @@
-import { lstat, mkdir, open, readFile, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, open, readFile, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import type {
   BatchManifest,
@@ -18,7 +18,7 @@ import { MAX_ALLOWED_RETRIES, MAX_RETRY_DELAY_SECONDS } from './retry.mjs'
 export const batchCapacity = 128
 export const batchConcurrency = 8
 const identifier = /^[a-z0-9][a-z0-9-]{0,31}$/
-const fields = new Set(['id', 'project', 'checkout', 'brief', 'kind', 'provider', 'model', 'dependsOn', 'timeout', 'maxRetries', 'retryDelay', 'gate', 'recovery'])
+const fields = new Set(['id', 'project', 'checkout', 'brief', 'kind', 'provider', 'model', 'dependsOn', 'timeout', 'overlay', 'maxRetries', 'retryDelay', 'gate', 'allowPaths', 'recovery'])
 const recoveryBriefs = ['diagnose', 'repair', 'reevaluate'] as const
 const recoveryLimit = 3
 const batchTaskKinds: readonly BatchTaskKind[] = ['review', 'diagnose', 'intake', 'implement']
@@ -81,6 +81,15 @@ export function validateBatch(manifest: unknown): BatchManifest {
       throw new Error('Invalid timeout for ' + name)
     }
 
+    const overlayRaw = input.overlay
+    let overlay: string | undefined
+    if (overlayRaw !== undefined) {
+      if (typeof overlayRaw !== 'string' || !overlayRaw.trim()) {
+        throw new Error('Invalid overlay for ' + name)
+      }
+      overlay = overlayRaw.trim()
+    }
+
     const maxRetries = input.maxRetries
     if (maxRetries !== undefined
       && (typeof maxRetries !== 'number' || !Number.isSafeInteger(maxRetries) || maxRetries < 0 || maxRetries > MAX_ALLOWED_RETRIES)) {
@@ -100,6 +109,15 @@ export function validateBatch(manifest: unknown): BatchManifest {
         throw new Error('Use an argv array for the gate in ' + name)
       }
       gate = gateRaw
+    }
+
+    const allowPathsRaw = input.allowPaths
+    let allowPaths: string[] | undefined
+    if (allowPathsRaw !== undefined) {
+      if (!Array.isArray(allowPathsRaw) || !allowPathsRaw.every((item): item is string => typeof item === 'string' && Boolean(item.trim()))) {
+        throw new Error('Invalid allowPaths for ' + name)
+      }
+      allowPaths = allowPathsRaw.map(item => item.trim())
     }
 
     let policy: BatchRecoveryPolicy | undefined
@@ -132,9 +150,11 @@ export function validateBatch(manifest: unknown): BatchManifest {
       kind,
       dependsOn: [...new Set(dependsOnRaw)],
       ...(timeout !== undefined ? { timeout } : {}),
+      ...(overlay !== undefined ? { overlay } : {}),
       ...(maxRetries !== undefined ? { maxRetries } : {}),
       ...(retryDelay !== undefined ? { retryDelay } : {}),
       ...(gate ? { gate } : {}),
+      ...(allowPaths?.length ? { allowPaths } : {}),
       ...(providerRaw !== undefined && resolvedRoute ? { provider: resolvedRoute.id } : {}),
       ...(modelRaw !== undefined && resolvedRoute ? { model: resolvedRoute.model } : {}),
       ...(policy ? { recovery: policy } : {}),
@@ -158,28 +178,46 @@ export function validateBatch(manifest: unknown): BatchManifest {
   return { id, tasks: ordered }
 }
 
+export async function resolveOverlayPath(input: string, baseDir?: string): Promise<string> {
+  const trimmed = input.trim()
+  if (!trimmed) throw new Error('Overlay path must not be empty')
+  const target = baseDir ? resolve(baseDir, trimmed) : trimmed
+  let resolved: string
+  try {
+    resolved = await realpath(target)
+  } catch (error: unknown) {
+    if (isErrnoException(error) && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) {
+      throw new Error(`Overlay file not found: ${trimmed}`)
+    }
+    throw error
+  }
+  const info = await stat(resolved)
+  if (!info.isFile()) throw new Error(`Overlay path is not a regular file: ${trimmed}`)
+  return resolved
+}
+
 export async function readBatch(
   path: string,
   repositoryRoot: (dir: string) => Promise<string>,
 ): Promise<BatchManifest> {
   const manifest = await realpath(path)
   const batch = validateBatch(JSON.parse(await readFile(manifest, 'utf8')))
-  const checkouts = new Set<string>()
   for (const task of batch.tasks) {
     const folder = dirname(manifest)
     task.project = await repositoryRoot(resolve(folder, task.project))
     task.checkout = await realpath(resolve(folder, task.checkout))
-    const checkoutKey = isWindows ? task.checkout.toLowerCase() : task.checkout
-    if (!pathsEqual(task.checkout, await repositoryRoot(task.checkout)) || checkouts.has(checkoutKey)) {
-      throw new Error('Each batch task needs a separate Git checkout root: ' + task.id)
+    if (!pathsEqual(task.checkout, await repositoryRoot(task.checkout))) {
+      throw new Error('Each batch task needs a Git checkout root: ' + task.id)
     }
-    checkouts.add(checkoutKey)
     const resolveBrief = async (briefPath: string): Promise<string> => {
       const brief = await realpath(resolve(folder, briefPath))
       if (!(await readFile(brief, 'utf8')).trim()) throw new Error('Empty brief for ' + task.id)
       return brief
     }
     task.brief = await resolveBrief(task.brief)
+    if (task.overlay !== undefined) {
+      task.overlay = await resolveOverlayPath(task.overlay, folder)
+    }
     if (task.recovery) {
       for (const stage of recoveryBriefs) task.recovery[stage] = await resolveBrief(task.recovery[stage])
     }
@@ -263,6 +301,9 @@ export async function scheduleBatch(
   const records = new Map<string, BatchTaskReport>(report.tasks.map(task => [task.id, task]))
   const pending = new Map<string, BatchTaskSpec>(batch.tasks.map(task => [task.id, task]))
   const active = new Map<string, Promise<BatchStageOutcome & { id: string }>>()
+  const activeCheckouts = new Set<string>()
+  const taskById = new Map<string, BatchTaskSpec>(batch.tasks.map(task => [task.id, task]))
+  const checkoutKeyFor = (checkout: string): string => (isWindows ? checkout.toLowerCase() : checkout)
   let saving = Promise.resolve()
   const persist = (): Promise<void> => {
     saving = saving.then(() => save(report))
@@ -272,6 +313,7 @@ export async function scheduleBatch(
   try {
     while (pending.size || active.size) {
       const ready: BatchTaskSpec[] = []
+      const readyCheckouts = new Set<string>()
       for (const task of pending.values()) {
         const record = records.get(task.id)
         if (!record) continue
@@ -286,15 +328,23 @@ export async function scheduleBatch(
           pending.delete(task.id)
           continue
         }
-        if (active.size + ready.length >= batchConcurrency || dependencies.some(dep => dep.state !== 'passed')) continue
+        const checkoutKey = checkoutKeyFor(task.checkout)
+        if (
+          active.size + ready.length >= batchConcurrency
+          || dependencies.some(dep => dep.state !== 'passed')
+          || activeCheckouts.has(checkoutKey)
+          || readyCheckouts.has(checkoutKey)
+        ) continue
         record.state = 'running'
         record.startedAt = new Date().toISOString()
         pending.delete(task.id)
+        readyCheckouts.add(checkoutKey)
         ready.push(task)
       }
       report.peakActive = Math.max(report.peakActive, active.size + ready.length)
       await persist()
       for (const task of ready) {
+        activeCheckouts.add(checkoutKeyFor(task.checkout))
         const recordStage = async (stage: BatchStageRecord): Promise<(outcome: Partial<BatchStageRecord>) => Promise<void>> => {
           const targetRecord = records.get(task.id)
           if (targetRecord) {
@@ -321,6 +371,8 @@ export async function scheduleBatch(
         break
       }
       const { id, ...outcome } = await Promise.race(active.values())
+      const finishedTask = taskById.get(id)
+      if (finishedTask) activeCheckouts.delete(checkoutKeyFor(finishedTask.checkout))
       const completedRecord = records.get(id)
       if (completedRecord) Object.assign(completedRecord, outcome, { finishedAt: new Date().toISOString() })
       active.delete(id)

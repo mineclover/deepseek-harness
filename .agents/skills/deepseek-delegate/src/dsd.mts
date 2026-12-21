@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { parseArgs, promisify } from 'node:util'
-import { batchCapacity, batchConcurrency, batchStatus, readBatch, runBatch } from './batch.mjs'
+import { batchCapacity, batchConcurrency, batchStatus, readBatch, resolveOverlayPath, runBatch } from './batch.mjs'
 import type {
   ActiveRunRecord,
   AttemptOutcome,
@@ -98,23 +98,6 @@ function isTaskKind(value: string): value is TaskKind {
 
 function isReadOnlyKind(value: TaskKind): value is ReadOnlyTaskKind {
   return readOnlyKinds.some(kind => kind === value)
-}
-
-async function resolveOverlayPath(input: string): Promise<string> {
-  const trimmed = input.trim()
-  if (!trimmed) throw new Error('Overlay path must not be empty')
-  let resolved: string
-  try {
-    resolved = await realpath(trimmed)
-  } catch (error: unknown) {
-    if (isErrnoException(error) && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) {
-      throw new Error(`Overlay file not found: ${trimmed}`)
-    }
-    throw error
-  }
-  const info = await stat(resolved)
-  if (!info.isFile()) throw new Error(`Overlay path is not a regular file: ${trimmed}`)
-  return resolved
 }
 
 function readJson<T>(path: string): Promise<T | undefined> {
@@ -567,7 +550,14 @@ async function executeBatchStage(
   let result: BatchStageOutcome | undefined
   const retryPolicy = parseRetryPolicy(spec.maxRetries, spec.retryDelay)
   try {
-    const outcome = await launchWithRetry(task, { checkout: spec.checkout, brief, timeout: spec.timeout }, followup, retryPolicy, {
+    const overlay = spec.overlay ? await resolveOverlayPath(spec.overlay) : undefined
+    const outcome = await launchWithRetry(task, {
+      checkout: spec.checkout,
+      brief,
+      timeout: spec.timeout,
+      ...(overlay ? { overlay } : {}),
+      ...((initial || followup) && spec.allowPaths?.length ? { allowPaths: spec.allowPaths } : {}),
+    }, followup, retryPolicy, {
       signal,
       inspectChanges,
       onRun(directoryPath, attempt, metadata) {

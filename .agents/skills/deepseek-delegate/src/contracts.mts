@@ -206,9 +206,11 @@ export interface BatchTaskSpec {
   model?: string
   dependsOn: string[]
   timeout?: number
+  overlay?: string
   maxRetries?: number
   retryDelay?: number
   gate?: string[]
+  allowPaths?: string[]
   recovery?: BatchRecoveryPolicy
 }
 
